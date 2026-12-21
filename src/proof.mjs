@@ -127,3 +127,11 @@ export async function prove(beforeSource, afterSource, contract) {
   const witness = visit(0)
   return { ok: !witness, checked, witness }
 }
+
+// Evaluate an individual basket with the same restricted interpreter as the audit.
+export function quote(source, input) {
+  const fields = domain(Object.fromEntries(Object.entries(input).map(([key, value]) => [key, [value]])))
+  const price = compile(source, fields).run(input)
+  requireValid(Number.isFinite(price), 'Invalid quote')
+  return price
+}

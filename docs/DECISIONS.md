@@ -7,3 +7,7 @@ Use the sponsor packages @future-agi/omega-core, omega-memory and omega-sdk 1.9.
 Use sync checkpoints and journaled deterministic checks. Keep the baseline gate distinct from the PR gate. Only the PR scan can approve the proposed revision. A separate patrol checks distinct baskets over time while the replay command makes the full grid available immediately.
 
 Review was local. The configured Flash model was unavailable in the T3 catalog. Independent cross-family review and a hosted gate remain outstanding.
+
+## 2026-12-21 · Local console
+
+The approved web app uses the Node HTTP server, browser modules and canvas. This keeps the standalone project independent of the legacy AWS console. Same-origin writes are restricted to loopback. The local approval receipt covers the specific run and patch. Neither the browser nor the approval API has an apply or publish action. New contract grants are scoped by mode and expiration. The lab uses the existing restricted interpreter. Local browser and API tests cover the review flow. No independent cross-family review was available.

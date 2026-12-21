@@ -1,8 +1,19 @@
-# Counterexample
+# TNM.ai · Counterexample
 
 **Would this refactor make a customer pay $5 more?** A green unit test can miss a one-cent change at a free-shipping threshold. Counterexample asks Tirion to simplify a shipping rule, finds the first basket priced differently, and gives Tirion that exact basket for one repair attempt.
 
 This standalone [Night Shift](https://www.wemakedevs.org/hackathons/nightshift) project uses a personal sample app. The original TNM on-call prototype inspired the approval boundary. No AWS, voice service, Python, Omega Cloud account or production credentials are needed.
+
+## Open the web console
+
+From this directory, use Node 24 and Git. Run `npm ci --ignore-scripts`, then `npm run web`. Open [TNM.ai locally](http://127.0.0.1:4173). Keep the server on loopback. Anyone with local access to this service can launch a model run or record a decision.
+
+- Select **New run → Scripted demo** for a keyless Omega run. Live repair and night patrol use your Tirion model allowance.
+- Open **Runs** to filter the timeline, compare code or test a basket. Try a $35 member order with standard shipping and zero weight. In the demo the rejected version charges $5. At $34.99 the versions agree.
+- **Sleep contracts** authorize local approval of verified patches only for future console launches of the chosen type. Keep the same server running through completion. A six-hour patrol needs the twelve-hour option because the model work precedes the audit. Revocation and expiry return control to you.
+- **Reports** shows coverage and local decisions. Download the handover, filtered event log or released patch. Approvals do not edit files, push changes, certify Sonar results or merge PRs.
+
+The dashboard refreshes every three seconds. Live status is inferred from recent log activity. After seven minutes of silence, the console shows No signal. The repository link identifies the project. Work is scoped to the local pricing sample.
 
 ## Run the courtroom demo
 
@@ -53,7 +64,7 @@ The next step is appeal. The scout and first repair each start once. Replace dem
 
 ## Boundaries and attribution
 
-Tirion wrote the shipping app, proof interpreter, worker adapter, shift runner, overnight audit and associated tests. Codex assisted with design, Omega orchestration, Sonar integration, integration fixes, reporting, CI and verification. Omega Core 1.9.0 runs the workflow through AgentWorkflowRunner, registered model providers, tools, checkpoint resume and a file journal. The provider adapter invokes Tirion directly. See [Omega cookbook 39](https://github.com/future-agi/omega/tree/main/examples/cookbook/39-crash-safe-workflow).
+Tirion wrote the console API and its initial tests, the shipping app, proof interpreter, worker adapter, shift runner, overnight audit and associated tests. Codex built the browser interface and basket comparison endpoint and assisted with design, Omega orchestration, Sonar integration, integration fixes, reporting, CI and verification. Omega Core 1.9.0 runs the workflow through AgentWorkflowRunner, registered model providers, tools, checkpoint resume and a file journal. The provider adapter invokes Tirion directly. See [Omega cookbook 39](https://github.com/future-agi/omega/tree/main/examples/cookbook/39-crash-safe-workflow).
 
 The verifier interprets a restricted expression grammar and rejects unsupported constructs, including calls and mutations. It checks equivalence on finite sets. It cannot establish that the original policy was correct or prove equivalence for arbitrary JavaScript. A separate shipping policy test checks the published sample. See [the demo plan](docs/demo.md).
 
