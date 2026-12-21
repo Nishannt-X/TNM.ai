@@ -1,0 +1,5 @@
+# Counterexample
+
+Help a maintainer review a Sonar-driven refactor of a pure shipping rule overnight. Success means Tirion authors changes, Omega restores completed work after SIGKILL, a failing basket blocks a patch, and CI requires the scanned revision to pass. Scope covers one personal sample module and local review artifacts. Human review owns any publication and merge.
+
+Run npm test, npm run lint, npm run build and npm run coverage. Use Node 24. See the README for live and scheduled commands.

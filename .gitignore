@@ -1,0 +1,10 @@
+node_modules/
+runs/
+.env*
+*.tmp
+coverage/
+.DS_Store
+
+# Pre-existing Python bridge, outside the standalone submission
+/nightshift.spec.yaml
+/run_society.ts

@@ -1,0 +1,6 @@
+{
+  "subtotal": [0, 34, 35, 36, 49, 50, 51, 100],
+  "member": [false, true],
+  "express": [false, true],
+  "weight": [0, 1, 5, 20]
+}
