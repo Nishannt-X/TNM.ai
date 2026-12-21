@@ -6,6 +6,10 @@ import { join, resolve } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { hasNestedTernary, prove, quote } from './proof.mjs'
 
+import { getSource, inspectRepo, openDraft } from './github.mjs'
+import { connections, projectRepo } from './connections.mjs'
+import { analyze, propose } from './repository.mjs'
+
 const project = resolve(import.meta.dirname, '..')
 const modes = ['demo', 'live', 'patrol']
 const hours = [1, 6, 12]
@@ -115,6 +119,10 @@ function snapshot(root, id) {
   const decision = released && saved?.binding === binding && statuses.includes(saved.status) && typeof saved.at === 'string'
     ? { status: saved.status, at: saved.at } : null
   const run = { id, mode, started, events, source, candidate, patch, report, decision }
+  const pr = parse(read(join(dir, 'draft.json'), 2048))
+  if (pr?.binding === binding && Number.isSafeInteger(pr.number) && pr.number > 0) {
+    Object.assign(run, { pull: 'https://github.com/' + projectRepo + '/pull/' + pr.number })
+  }
   return { run, contract, released, binding, receipt }
 }
 
@@ -227,9 +235,45 @@ export function createConsole(cwd = project, start = launch) {
     return decision
   }
 
-  function post(path, body) {
+  let publishing = false
+  async function publish(id) {
+    const item = snapshot(root,id)
+    requireThat(item?.released && item.run.decision?.status === 'approved' &&
+      ['live','patrol','night'].includes(item.run.mode),409,'Select an approved live repair')
+    if (item.run.pull) return { url: item.run.pull }
+    requireThat(!publishing,409,'Publication in progress')
+    publishing = true
+    try {
+      requireThat(await verified(cwd,item),409,'Patch verification failed')
+      const { sha } = await inspectRepo(projectRepo)
+      const current = snapshot(root,id)
+      requireThat(current?.binding === item.binding && current.run.decision?.status === 'approved',409,'Approval changed')
+      const { source, candidate } = item.run
+      const pr = await openDraft({repo:projectRepo, path:'sample/pricing.js', sha, source, candidate})
+      save(join(root,id,'draft.json'), { binding:item.binding, number:pr.number })
+      return pr
+    } finally { publishing=false }
+  }
+
+  async function post(path, body) {
     const { mode, hours: duration, id, status } = body
     const count = Object.keys(body).length
+    if (path === '/api/publish') {
+      requireThat(count === 2 && validId(id) && body.confirm === projectRepo,400,'Confirm the target repository')
+      return publish(id)
+    }
+    if (path === '/api/inspect') return inspectRepo(body.repo)
+    if (path === '/api/analyze' || path === '/api/propose') {
+      const { repo, sha, path: file, line } = body
+      const source = await getSource(repo,sha,file)
+      if (path === '/api/analyze') return { findings:analyze(source,file).map(({line,text})=>({line,text})) }
+      requireThat(Number.isSafeInteger(line) && body.confirm === true,400,'Confirm the selected code')
+      ensureRoot()
+      requireThat(!busy,409,'Another job is running')
+      busy=true
+      try { return await propose(root,{repo,sha,path:file,line},source) }
+      finally { busy=false }
+    }
     if (path === '/api/basket') {
       const { subtotal, weight, member, express } = body
       requireThat(count === 5 && validId(id) && Number.isInteger(subtotal) && subtotal >= 0 && subtotal <= 10000 &&
@@ -282,6 +326,7 @@ export function createConsole(cwd = project, start = launch) {
       requireThat(req.headersDistinct.host?.length === 1 && req.headers.host === host, 403, 'Invalid host')
       const path = req.url
       if (req.method === 'GET') {
+        if (path === '/api/tools') return res.end(JSON.stringify(await connections()))
         if (path === '/api/state') return res.end(JSON.stringify(state()))
         const asset = assets.get(path)
         requireThat(asset, 404, 'Not found')
@@ -298,7 +343,7 @@ export function createConsole(cwd = project, start = launch) {
       res.end(JSON.stringify(await post(path, await bodyOf(req))))
     } catch (error) {
       res.statusCode = error.status ?? 500
-      res.end(JSON.stringify({ error: error.status ? error.message : 'Console unavailable' }))
+      res.end(JSON.stringify({ error: error.status ? error.message : 'Request failed. Check the public repository, file size, CLI access and branch state.' }))
     }
   })
 }

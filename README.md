@@ -15,6 +15,20 @@ From this directory, use Node 24 and Git. Run `npm ci --ignore-scripts`, then `n
 
 The dashboard refreshes every three seconds. Live status is inferred from recent log activity. After seven minutes of silence, the console shows No signal. The repository link identifies the project. Work is scoped to the local pricing sample.
 
+## Where to find the tools
+
+Open [Tools](http://127.0.0.1:4173/#tools) in the running console. Tirion is the coding assistant. Run `tirion command-center` in Terminal to see recent development sessions. Runtime requests use temporary sessions. Omega runs inside Node. Open Runs and select Checkpoints to inspect it. SonarQube Cloud is the hosted code scanner. Tools links to the configured main project and GitHub Actions.
+
+### Inspect a public repository
+
+Sign in to the GitHub CLI with `gh auth login`. Enter a public GitHub URL or owner/name, inspect the default branch and select a regular JS or TS file up to 32 KiB. TNM lists up to 500 eligible files. It never installs dependencies from the inspected project or executes that code.
+
+Choose Analyze file to find nested conditional returns in block statements. This is a local syntax check independent of SonarQube. **Send to Tirion** shares the selected statement with the configured model. Omega compares the conditions and leaf expressions in order, retries once and offers a proposed file for download. This structural check cannot replace repository tests. Other languages get repository metadata only.
+
+### Publish a review request
+
+For an approved, released live pricing run, select **Create draft PR** and confirm publication. Only the configured project Nishannt-X/TNM.ai and sample/pricing.js are eligible. The server rechecks the candidate, exact patch and remote baseline, then creates a deterministic branch and draft PR using GitHub CLI credentials. No automatic merges. Demo runs, downloads and Sleep Contracts alone never publish. Local access to this console permits publication under your GitHub identity. Keep it on a trusted machine and never expose the port.
+
 ## Run the courtroom demo
 
 Use Node 24, Git and npm on macOS or Linux. From this directory:
@@ -60,11 +74,11 @@ The next step is appeal. The scout and first repair each start once. Replace dem
 1. Publish this directory alone as the project. Import it in [SonarQube Cloud](https://sonarcloud.io/) and select GitHub Actions analysis. Disable automatic analysis if enabled. Use the default EU endpoint.
 2. Set repository Actions variables SONAR_ORGANIZATION and SONAR_PROJECT_KEY. Generate a token in My Account → Security and store it as the Actions secret SONAR_TOKEN. Require the **verify** check and human review on main. The workflow scans pushes and PRs and waits for the gate on the scanned revision. Missing credentials block the scan.
 3. For the live Sonar watcher, provide SONAR_PROJECT_KEY and SONAR_TOKEN through your local secret manager. Run `npm start -- night sonar-watch`. This separate six-hour mode polls the main project every five minutes. It accepts only unresolved javascript:S3358 code smells for sample/pricing.js and processes each finding key once. It may find nothing. Keep the checkout aligned with the analyzed main branch.
-4. Inspect the patch on a clean feature branch. Run `git apply --check runs/my-fix/review.patch` before applying. A reviewer opens the PR. CI compares the proposed pricing function to the PR base, reruns the suite and scans the revision. The baseline gate in the report never certifies a candidate. No worker can merge or publish.
+4. Inspect the patch on a clean feature branch. Run `git apply --check runs/my-fix/review.patch` before applying. Use the confirmed draft action or open a PR manually. CI compares the proposed pricing function to the PR base, reruns the suite and scans the revision. The baseline gate in the report never certifies a candidate. Only a reviewer should merge.
 
 ## Boundaries and attribution
 
-Tirion wrote the console API and its initial tests, the shipping app, proof interpreter, worker adapter, shift runner, overnight audit and associated tests. Codex built the browser interface and basket comparison endpoint and assisted with design, Omega orchestration, Sonar integration, integration fixes, reporting, CI and verification. Omega Core 1.9.0 runs the workflow through AgentWorkflowRunner, registered model providers, tools, checkpoint resume and a file journal. The provider adapter invokes Tirion directly. See [Omega cookbook 39](https://github.com/future-agi/omega/tree/main/examples/cookbook/39-crash-safe-workflow).
+Tirion wrote the GitHub adapter, the console API and its initial tests, the shipping app, proof interpreter, worker adapter, shift runner, overnight audit and associated tests. Codex built the browser interface and basket comparison endpoint and assisted with design, Omega orchestration, Sonar integration, integration fixes, reporting, CI and verification. Omega Core 1.9.0 runs the workflow through AgentWorkflowRunner, registered model providers, tools, checkpoint resume and a file journal. The provider adapter invokes Tirion directly. See [Omega cookbook 39](https://github.com/future-agi/omega/tree/main/examples/cookbook/39-crash-safe-workflow).
 
 The verifier interprets a restricted expression grammar and rejects unsupported constructs, including calls and mutations. It checks equivalence on finite sets. It cannot establish that the original policy was correct or prove equivalence for arbitrary JavaScript. A separate shipping policy test checks the published sample. See [the demo plan](docs/demo.md).
 

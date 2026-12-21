@@ -143,3 +143,7 @@ h2{font-size:16px}.button,.primary{padding-inline:12px}.listRow{gap:8px}.listRow
 .ticks i{height:24px;flex:1;background:var(--line);border-radius:2px}
 .ticks .filled{background:var(--good)}
 @media(max-width:520px){.ticks{gap:2px}.actions{gap:7px}.select select{height:38px}.close{width:40px;height:40px}}
+#inspect input,#scan select{width:100%;min-width:0;background:var(--bg);color:var(--ink);padding:12px;border:1px solid var(--line);border-radius:8px;font:inherit}
+#result,#findings,#findings section>div{margin-top:18px;overflow-wrap:anywhere;color:var(--dim)}
+#connections code{color:var(--ink);font-size:13px}
+@media(max-width:580px){nav{gap:18px;overflow:auto}nav a{flex:none;font-size:12px}.bar{max-width:94vw}}

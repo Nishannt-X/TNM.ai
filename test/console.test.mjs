@@ -192,3 +192,16 @@ test('basket lab compares a rejected boundary and the verified revision', async 
   assert.equal((await price({ id: '..' })).status, 400)
   assert.equal((await price({ weight: -1 })).status, 400)
 })
+
+test('public draft requires confirmation and an approved non-demo repair', async t => {
+  const { call, release } = await fixture(t)
+  release('job')
+  const id = 'job'
+  const confirm = 'Nishannt-X/TNM.ai'
+  assert.equal((await call('/api/publish', {id})).status, 400)
+  assert.equal((await call('/api/publish', {id, confirm})).status, 409)
+  await call('/api/decision', {id,status:'approved'})
+  assert.equal((await call('/api/publish', {id, confirm})).status, 409)
+  release('real', 'live')
+  assert.equal((await call('/api/publish', {id:'real', confirm})).status, 409)
+})

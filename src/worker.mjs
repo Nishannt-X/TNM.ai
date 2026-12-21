@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 
-async function ask(prompt) {
+export async function ask(prompt) {
   const cwd = await mkdtemp(join(tmpdir(), 'counterexample-'))
   try {
     const { PATH, HOME } = process.env

@@ -21,7 +21,7 @@ const paths = {
   external:'M6 18 18 6M7 6h11v11'
 }
 const icon = (k,size=17) => '<svg aria-hidden="true" width="'+size+'" height="'+size+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="'+paths[k]+'"/></svg>'
-const labels = {overview:'Overview',runs:'Runs',contracts:'Sleep contracts',reports:'Reports'}
+const labels = {overview:'Overview',runs:'Runs',contracts:'Sleep contracts',reports:'Reports',branch:'Tools'}
 const modes = {demo:'Scripted demo',live:'Live repair',patrol:'Night patrol',night:'Sonar watch'}
 const num = v => Number(v).toLocaleString('en-US')
 const shortId = id => id.startsWith('web-') ? id.slice(0,12) : id
@@ -149,6 +149,7 @@ function review(r) {
     (r.candidate?btn('diff','Compare code '+icon('external'),'button')+btn('basket','Test a basket '+icon('box'),'button'):'<p>No candidate yet.</p>')+
     (released?'<p>Local decisions never merge or apply changes.</p><div class="actions">'+btn('approved','Approve','primary')+btn('rejected','Reject','button')+'</div>':
     '<p>Approval requires a released review patch.</p>')+
+    (r.pull?'<hr>'+external('Open draft PR',r.pull):released && r.mode!=='demo' && r.decision?.status==='approved'?btn('publish','Create draft PR '+icon('external'),'button'):'')+
     '<hr><p>SonarQube baseline · '+esc(last(r,'sonar')?.data.baseline??'Unavailable')+'<br>Candidate gate · Pending CI</p>'+btn('log','Download event log '+icon('download',15),'text')+'</section>'
 }
 function report(r) {
@@ -185,12 +186,14 @@ function contracts() {
     '<section class="panel detail"><h2>Protected scope</h2><p>File · sample/pricing.js<br>Rule · javascript:S3358</p><hr><p>✓ Compare shipping prices<br>✓ Record verified approvals<br>× Edit source files<br>× Push or merge changes</p></section></div>'
 }
 function render() {
-  const [route,rawId]=location.hash.slice(1).split('/')
+  const [rawRoute,rawId]=location.hash.slice(1).split('/')
+  const route=rawRoute==='tools'?'branch':rawRoute
   const id=route==='overview'?null:rawId
   page=Object.hasOwn(labels,route)?route:'overview'
-  $('nav').innerHTML=Object.entries(labels).map(([k,v])=>'<a href="'+esc('#'+k)+'" '+(page===k?'aria-current="page"':'')+'>'+icon(k,16)+v+'</a>').join('')
+  $('nav').innerHTML=Object.entries(labels).map(([k,v])=>'<a href="'+esc('#'+(k==='branch'?'tools':k))+'" '+(page===k?'aria-current="page"':'')+'>'+icon(k,16)+v+'</a>').join('')
   run=id?db.runs.find(r=>r.id===id):db.runs.find(r=>status(r)==='Running')??db.runs[0]
   document.title=labels[page]+' · TNM.ai'
+  if(page==='branch'){toolsPage();return}
   if(page==='contracts')main.innerHTML=contracts()
   else if(!run)main.innerHTML=header(labels[page],launch())+'<section class="panel detail"><h2>'+(id?'Run unavailable':'Start your first shift')+'</h2><p>Launch a scripted demo to see Omega reject a faulty patch and verify its replacement.</p>'+link('runs','View all runs','button')+'</section>'
   else if(page!=='overview' && !id)main.innerHTML=runList(page==='reports')
@@ -212,10 +215,11 @@ function notify(message) {
   $('#notice').textContent=message
   toastTimer=setTimeout(()=>$('#notice').textContent='',4000)
 }
-function saveFile(name,body) {
+function saveFile(name,body) { download(run.id+'-'+name,body) }
+function download(name,body) {
   const a=document.createElement('a')
   a.href=URL.createObjectURL(new Blob([body],{type:'text/plain'}))
-  a.download=run.id+'-'+name
+  a.download=name
   a.click()
   setTimeout(()=>URL.revokeObjectURL(a.href),1000)
 }
@@ -233,6 +237,7 @@ document.addEventListener('click',e=>{
     select.onchange=()=>$('#modeInfo').textContent=({demo:'Scripted answers on the real Omega workflow. No model calls.',live:'Send the sample to your configured Tirion model for a repair. Uses your model allowance.',patrol:'Tirion proposes a repair, then Omega checks 73 batches over six hours. Keep the server awake. Uses your model allowance.'})[select.value]+(db.contract?.mode===select.value?' Sleep contract applies.':'')
     select.onchange()
   }
+  if(a==='publish')modal('Publish draft pull request',confirmForm('publish','Publish this approved pricing change on a new branch in the public Nishannt-X/TNM.ai repository. Main stays unchanged.','','Publish draft'))
   if(a==='grant')modal('Grant sleep contract',confirmForm('contract','Automatically approve verified local patches in this scope. This replaces any existing contract.',scope()+'<label>Duration<select name="hours"><option value="1">1 hour</option><option value="6">6 hours</option><option value="12">12 hours</option></select></label>','Grant contract'))
   if(a==='revoke')modal('Revoke contract',confirmForm('revoke','All future patches will need manual approval.','','Revoke now'))
   if(a==='approved'||a==='rejected')modal(a==='approved'?'Approve patch':'Reject patch',confirmForm(a,'Record a local decision for '+esc(shortId(run.id))+'. The repository stays unchanged.'))
@@ -258,7 +263,7 @@ dialog.onsubmit=async e=>{
   if(busy)return
   const form=e.target, action=form.dataset.action, data=Object.fromEntries(new FormData(form))
   if(data.hours)data.hours=Number(data.hours)
-  const [path,body]=action==='revoke'?['contract',{revoke:true}]:['approved','rejected'].includes(action)?['decision',{id:run.id,status:action}]:[action,data]
+  const [path,body]=action==='publish'?['publish',{id:run.id,confirm:'Nishannt-X/TNM.ai'}]:action==='revoke'?['contract',{revoke:true}]:['approved','rejected'].includes(action)?['decision',{id:run.id,status:action}]:[action,data]
   busy=true
   e.submitter.disabled=true
   try{
@@ -267,7 +272,7 @@ dialog.onsubmit=async e=>{
     if(!response.ok)throw Error(result.error)
     dialog.close()
     if(result.id){waiting=result.id;setTimeout(()=>{if(waiting===result.id){waiting='';notify('Run did not start. Check the server log.')}},30000)}
-    notify(result.id?'Starting run…':'Saved locally')
+    notify(result.id?'Starting run…':result.url?'Draft PR created':'Saved locally')
     await sync()
   }catch(error){$('#error').textContent=error.message}
   finally{busy=false;e.submitter.disabled=false}
@@ -287,7 +292,7 @@ async function sync(){
         location.hash='runs/'+waiting
         waiting=''
       }
-      if(!dialog.open){render();lastData=text}
+      if(!dialog.open){if(page!=='branch'||!$('#inspect'))render();lastData=text}
     } else if(run && page==='overview' && status(run)==='No signal' && $('.hero .green'))render()
   }catch{$('#offline').hidden=false}
   finally{loading=false}
@@ -295,7 +300,7 @@ async function sync(){
 window.onhashchange=()=>{filter=location.hash.startsWith('#runs/')?'allEvents':'all';dialog.close();render();window.scrollTo(0,0)}
 setInterval(()=>{if($('#timer') && status(run)==='Running')$('#timer').textContent=elapsed(Date.now()-run.started)},1000)
 setInterval(sync,3000)
-sync()
+queueMicrotask(sync)
 
 function openBasket(r) {
   const witness=last(r,'challenge','rejected')?.data.witness
@@ -326,4 +331,80 @@ function openBasket(r) {
   $('#basket').oninput=compare
   dialog.querySelectorAll('[data-price]').forEach(b=>b.onclick=()=>{$('#amount').value=b.dataset.price;compare()})
   compare()
+}
+
+const external = (label, url) => '<a class="text" target="_blank" rel="noreferrer" href="'+esc(url)+'">'+esc(label)+icon('external',14)+'</a>'
+async function toolsPage(){
+  main.innerHTML=header('Tools & repositories')+'<div class="columns"><section class="panel detail"><h2>Inspect a GitHub repository</h2><p>Choose a public project. TNM reads the default branch without checking out or executing its code.</p>'+
+    '<form id="inspect"><label>GitHub URL or owner/repository<input name="repo" required value="Nishannt-X/TNM.ai"></label><button class="primary">Inspect repository</button></form><div id="result" aria-live="polite"></div></section>'+
+    '<section class="panel detail" id="connections"><h2>Your tools</h2><p>Checking local installations and SonarQube…</p></section></div>'
+  const panel=$('#connections')
+  $('#inspect').onsubmit=inspectProject
+  try{
+    const res=await fetch('/api/tools')
+    if(!res.ok)throw Error()
+    const {tirion,omega,key,gate}=await res.json()
+    panel.innerHTML='<h2>Your tools</h2><h3>Tirion</h3><p>'+esc(tirion??'CLI unavailable')+'<br>Writes proposed repairs. Open Terminal and run <code>tirion command-center</code> to see recent coding sessions.</p>'+
+      external('Tirion guide','https://www.tirioncode.com/reference/sessions/command-center/')+
+      '<hr><h3>Omega</h3><p>Core '+esc(omega)+' · Coordinates the agents and records checkpoints. See each step in Runs.</p>'+
+      link('runs','Open runs '+icon('arrow'),'text')+
+      '<hr><h3>SonarQube Cloud</h3><p>Checks code quality in GitHub Actions. '+(key?'Main gate · '+esc(gate??'No public result yet'):'Import the GitHub repository to connect your project.')+'</p>'+
+      external(key?'Open project':'Set up SonarQube',key?'https://sonarcloud.io/dashboard?id='+encodeURIComponent(key):'https://sonarcloud.io/')+
+      '<hr>'+external('View GitHub checks','https://github.com/Nishannt-X/TNM.ai/actions')
+  }catch{panel.textContent='Could not check tools. Reload to retry.'}
+}
+async function repoPost(action,data){
+  const res=await fetch('/api/'+action,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)})
+  const value=await res.json()
+  if(!res.ok)throw Error(value.error)
+  return value
+}
+async function inspectProject(event){
+  event.preventDefault()
+  const form=event.target
+  const repo=String(new FormData(form).get('repo')).trim().replace(/^https:\/\/github\.com\//i,'').replace(/\/$/,'').replace(/\.git$/,'')
+  const result=$('#result')
+  form.querySelector('button').disabled=true
+  result.textContent='Reading the default branch…'
+  try{
+    const info=await repoPost('inspect',{repo})
+    const fact=(name,value)=>'<div class="fact">'+name+'<strong>'+esc(value)+'</strong></div>'
+    result.innerHTML='<h3>'+esc(info.repo)+'</h3>'+fact('Revision',info.branch+' · '+info.sha.slice(0,8))+
+      fact('Primary language',info.language??'Unknown')+fact('Open issues',info.issues)+fact('Pull requests',info.openPRs)+
+      fact('JS / TS files',info.files.length+(info.truncated?' (partial)':''))+
+      external('View pinned source','https://github.com/'+info.repo+'/tree/'+info.sha)+
+      (info.files.length?'<p>Select a file up to 32 KiB to check for nested conditional returns.</p><form id="scan"><select aria-label="Source file">'+
+        info.files.map(file=>'<option '+(file==='sample/pricing.js'?'selected':'')+'>'+esc(file)+'</option>').join('')+
+        '</select><button class="primary">Analyze file</button></form><div id="findings"></div>':'<p>No eligible JavaScript or TypeScript files found.</p>')
+    const scan=result.querySelector('#scan')
+    if(scan)scan.onsubmit=async e=>{
+      e.preventDefault()
+      const path=scan.querySelector('select').value
+      const target={repo,sha:info.sha,path}
+      const out=result.querySelector('#findings')
+      out.textContent='Checking the syntax tree…'
+      scan.querySelector('button').disabled=true
+      try{
+        const {findings}=await repoPost('analyze',target)
+        out.innerHTML=findings.length?'<p>Local analysis · Select a return to send only that statement to Tirion. Omega compares every branch and return expression. Review the resulting file and run its tests before use.</p>':'<p>No supported nested returns found in '+esc(path)+'.</p>'
+        for(const f of findings){
+          const item=document.createElement('section')
+          item.innerHTML='<h3>Line '+f.line+'</h3><pre>'+esc(f.text)+'</pre><button class="button">Send to Tirion</button><div></div>'
+          const button=item.querySelector('button'), answer=item.querySelector('div')
+          button.onclick=async()=>{
+            button.disabled=true
+            answer.textContent='Omega is checking the proposed repair…'
+            try{
+              const proposal=await repoPost('propose',{...target,line:f.line,confirm:true})
+              answer.innerHTML='<h3>Branch structure matched</h3><pre class="new">'+esc(proposal.after)+'</pre><button class="button">Download proposed file</button>'
+              answer.querySelector('button').onclick=()=>download(path.split('/').at(-1),proposal.candidate)
+            }catch(error){answer.textContent=error.message;button.disabled=false}
+          }
+          out.append(item)
+        }
+      }catch(error){out.textContent=error.message}
+      finally{scan.querySelector('button').disabled=false}
+    }
+  }catch(error){result.textContent=error.message}
+  finally{form.querySelector('button').disabled=false}
 }
