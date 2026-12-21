@@ -12,8 +12,10 @@ import { analyze, propose } from './repository.mjs'
 
 const project = resolve(import.meta.dirname, '..')
 const modes = ['demo', 'live', 'patrol']
+const runModes = [...modes, 'night', 'triage']
 const hours = [1, 6, 12]
 const statuses = ['approved', 'rejected']
+const safeKey = value => typeof value === 'string' && /^[A-Za-z0-9_-]{1,80}$/.test(value)
 const assets = new Map([
   ['/', ['index.html', 'text/html']], ['/app.js', ['app.js', 'text/javascript']],
   ['/tool-status.js', ['tool-status.js', 'text/javascript']],
@@ -66,7 +68,7 @@ function telemetry(data) {
     if (Number.isFinite(data[key])) out[key] = data[key]
   }
   if (typeof data.ok === 'boolean') out.ok = data.ok
-  if ([...modes, 'night'].includes(data.mode)) out.mode = data.mode
+  if ([...modes, 'night', 'triage'].includes(data.mode)) out.mode = data.mode
   if (Array.isArray(data.next)) out.next = data.next.filter(x => typeof x === 'string')
   if (typeof data.baseline === 'string') out.baseline = data.baseline
   if (data.issue) {
@@ -101,7 +103,7 @@ function snapshot(root, id) {
   const dir = join(root, id)
   if (!directory(dir)) return null
   const { config, started } = parse(read(join(dir, 'shift.json'))) ?? {}
-  if (!Number.isSafeInteger(started) || ![...modes, 'night'].includes(config?.mode) || typeof config.source !== 'string') return null
+  if (!Number.isSafeInteger(started) || !runModes.includes(config?.mode) || typeof config.source !== 'string') return null
   const { mode, source, contract } = config
   const events = eventsFrom(read(join(dir, 'night-shift.jsonl')))
   const file = join(dir, 'candidate.js')
@@ -214,6 +216,46 @@ export function createConsole(cwd = project, start = launch, {
     return { key: grant.key, contract: { mode, hours: duration, expires } }
   }
 
+  function readQueue() {
+    const queue = []
+    if (!directory(root)) return queue
+    for (const entry of readdirSync(root, { withFileTypes: true })) {
+      if (!entry.isDirectory() || !validId(entry.name)) continue
+      const dir = join(root, entry.name)
+      const list = parse(read(join(dir, 'queue.json'), 512 * 1024))
+      if (!Array.isArray(list)) continue
+      for (const item of list) {
+        if (!safeKey(item?.key) || !item.issue || typeof item.issue.rule !== 'string') continue
+        const receipt = parse(read(join(root, `.queue-${entry.name}-${item.key}.json`), 2048))
+        const decision = statuses.includes(receipt?.status) && typeof receipt?.at === 'string'
+          ? { status: receipt.status, at: receipt.at } : null
+        queue.push({
+          runId: entry.name,
+          key: item.key,
+          issue: {
+            key: item.key,
+            rule: String(item.issue.rule).slice(0, 80),
+            severity: String(item.issue.severity ?? 'INFO').slice(0, 20),
+            type: String(item.issue.type ?? 'CODE_SMELL').slice(0, 30),
+            file: String(item.issue.file ?? '').slice(0, 200),
+            line: Number.isInteger(item.issue.line) ? item.issue.line : null,
+            message: String(item.issue.message ?? '').slice(0, 300)
+          },
+          status: ['pending_approval', 'held'].includes(item.status) ? item.status : 'held',
+          verification: {
+            ok: Boolean(item.verification?.ok),
+            stage: String(item.verification?.stage ?? 'pending').slice(0, 30)
+          },
+          patch: typeof item.patch === 'string' && item.patch.length <= 65536 ? item.patch : '',
+          createdAt: typeof item.createdAt === 'string' ? item.createdAt : '',
+          rationale: String(item.rationale ?? '').slice(0, 240),
+          decision
+        })
+      }
+    }
+    return queue.sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+  }
+
   function state() {
     const runs = []
     if (directory(root)) {
@@ -223,7 +265,7 @@ export function createConsole(cwd = project, start = launch, {
         if (item) runs.push(item.run)
       }
     }
-    return { runs: runs.sort((a, b) => b.started - a.started), contract: active()?.contract ?? null }
+    return { runs: runs.sort((a, b) => b.started - a.started), contract: active()?.contract ?? null, queue: readQueue() }
   }
 
   async function decide(id, status, grant = null) {
@@ -290,6 +332,14 @@ export function createConsole(cwd = project, start = launch, {
         original: quote(run.source, input), candidate: quote(run.candidate, input),
         rejected: first?.ok === false && first.candidate ? quote(first.candidate, input) : null
       }
+    }
+    if (path === '/api/queue/decision') {
+      requireThat(count === 3 && validId(body.runId) && safeKey(body.key) && statuses.includes(status), 400, 'Invalid queue decision')
+      const match = readQueue().find(q => q.runId === body.runId && q.key === body.key)
+      requireThat(match, 404, 'Queue item not found')
+      const decision = { status, at: new Date().toISOString() }
+      save(join(root, `.queue-${body.runId}-${body.key}.json`), decision)
+      return decision
     }
     if (path === '/api/decision') {
       requireThat(count === 2 && validId(id) && statuses.includes(status), 400, 'Invalid decision')

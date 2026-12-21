@@ -76,7 +76,7 @@ async function fixture(t, services) {
 test('empty console, local request boundaries and JSON errors', async t => {
   const { call } = await fixture(t)
   const response = await call('/api/state')
-  assert.deepEqual(response.body, { runs: [], contract: null })
+  assert.deepEqual(response.body, { runs: [], contract: null, queue: [] })
   assert.equal(response.headers['x-content-type-options'], 'nosniff')
   assert.match(response.headers['content-security-policy'], /default-src 'self'/)
   assert.equal(response.headers['access-control-allow-origin'], undefined)

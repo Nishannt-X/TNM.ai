@@ -23,7 +23,7 @@ const paths = {
 }
 const icon = (k,size=17) => '<svg aria-hidden="true" width="'+size+'" height="'+size+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="'+paths[k]+'"/></svg>'
 const labels = {overview:'Overview',runs:'Runs',contracts:'Sleep contracts',reports:'Reports',branch:'Tools'}
-const modes = {demo:'Scripted demo',live:'Live repair',patrol:'Night patrol',night:'Sonar watch'}
+const modes = {demo:'Scripted demo',live:'Live repair',patrol:'Night patrol',night:'Sonar watch',triage:'Sonar triage'}
 const num = v => Number(v).toLocaleString('en-US')
 const shortId = id => id.startsWith('web-') ? id.slice(0,12) : id
 const stamp = t => new Date(t).toLocaleTimeString('en-GB')
@@ -42,7 +42,7 @@ function status(r) {
   return 'Running'
 }
 const stateTag = r => tag(status(r),({'Running':'green','Approved':'green','Held':'red','Rejected':'red','Needs review':'amber'})[status(r)])
-let db={runs:[]}, page, run, lastData='', filter='all', busy=false, waiting='', toastTimer
+let db={runs:[],queue:[]}, page, run, lastData='', filter='all', busy=false, waiting='', toastTimer
 const art=document.createElement('canvas')
 landscape(art)
 function theme(light) {
@@ -104,7 +104,12 @@ function describe(e) {
   if(e.event==='equivalent')return ['contracts','blue',e.role==='verify'?'Verification passed':'Behavior matched',num(d.checked)+' contract baskets compared']
   if(e.event==='after_superstep')return ['box','violet','Checkpoint '+(d.step+1)+' saved',d.next?.length?'Next step · '+d.next.join(', '):'All steps complete']
   const names={
-    finding:['target','violet','Shipping rule selected','sample/pricing.js · '+(d.issue?.rule??'')],
+    finding:['target','violet','Issue selected',(d.issue?.rule??'')+(d.issue?.line?' · line '+d.issue.line:'')],
+    draft_ready:['code','peach','Local PR draft ready','Verified in isolated workspace'],
+    stale_scan:['contracts','red','Stale scan blocked','SonarQube revision differs from main'],
+    plan:['layers','violet','Triage queue ranked',num(d.selected??0)+' selected of '+num(d.total??0)+' open'],
+    cycle:['clock','blue','Triage cycle started','Polling live SonarQube issues'],
+    verified:['contracts','blue','Verification passed','Isolated checks passed'],
     auditing:['runs','mint','Patrol started','Comparing prices at one-cent intervals'],
     resume:['clock','peach','Resumed from checkpoint','Saved work restored'],
     review:['code','peach','Patch ready for review','Waiting for a local decision'],
@@ -138,8 +143,22 @@ function contractCard() {
     (c?modes[c.mode]+' · Until '+stamp(c.expires):'Review required for every patch.')+'</p>'+
     link('contracts','Manage permissions '+icon('arrow',15),'text')+'</section>'
 }
+function queueCard() {
+  const pending=(db.queue??[]).filter(q=>q.status==='pending_approval' && !q.decision)
+  if(!(db.queue??[]).length)return ''
+  return '<section class="panel contract"><div class="panelHead"><h2>'+icon('reports',19)+'Review queue</h2>'+tag(pending.length+' pending',pending.length?'amber':'green')+'</div><p>'+num(db.queue.length)+' SonarQube draft repair(s) staged locally for approval.</p>'+link('reports','Open morning queue '+icon('arrow',15),'text')+'</section>'
+}
+function queueSection() {
+  const items=db.queue??[]
+  if(!items.length)return ''
+  return '<section class="panel list"><div class="panelHead"><h2>Morning review queue</h2>'+tag(items.filter(q=>q.status==='pending_approval'&&!q.decision).length+' pending','amber')+'</div>'+
+    items.map((q,idx)=>'<div class="listRow"><span class="eventIcon '+(q.status==='pending_approval'?'peach':'red')+'">'+icon(q.status==='pending_approval'?'code':'contracts')+'</span><span class="name">'+esc(q.issue.rule)+' · '+esc(q.issue.file)+':'+esc(q.issue.line??'?')+'<small>'+esc(q.issue.severity)+' · '+esc(q.verification.ok?'verified':'held')+' · '+esc(q.issue.message)+'</small></span>'+
+      (q.decision?tag(q.decision.status==='approved'?'Approved':'Rejected',q.decision.status==='approved'?'green':'red'):tag(q.status==='pending_approval'?'Pending':'Held',q.status==='pending_approval'?'amber':'red'))+
+      (q.patch?'<button class="button" data-do="qdiff'+idx+'">Patch</button>':'')+
+      (q.status==='pending_approval'?'<button class="button" data-do="qapp'+idx+'">Approve</button><button class="button" data-do="qrej'+idx+'">Reject</button>':'')+'</div>').join('')+'</section>'
+}
 function runList(reports) {
-  return header(reports?'Reports':'Runs',launch())+'<section class="panel list">'+
+  return header(reports?'Reports':'Runs',launch())+(reports?queueSection():'')+'<section class="panel list">'+
     db.runs.map(r=>link((reports?'reports/':'runs/')+r.id,'<span class="eventIcon violet">'+icon(reports?'reports':'runs')+'</span><span class="name">'+modes[r.mode]+'<small>'+esc(shortId(r.id))+'</small></span><time>'+date(r.started)+' · '+stamp(r.started)+'</time>'+stateTag(r)+icon('right'),'listRow')).join('')+'</section>'
 }
 function review(r) {
@@ -202,7 +221,7 @@ function render() {
   else {
     const overview=page==='overview'
     main.innerHTML=header(overview?'Overview':link('runs','Runs')+' / '+esc(shortId(run.id)),overview?repo+launch():link('reports/'+run.id,'View report '+icon('reports'),'button'))+
-      (overview?hero(run):'')+'<div class="columns">'+activity(run,overview)+'<aside>'+(overview?crew(run)+labCard()+contractCard():review(run)+crew(run))+'</aside></div>'
+      (overview?hero(run):'')+'<div class="columns">'+activity(run,overview)+'<aside>'+(overview?crew(run)+queueCard()+labCard()+contractCard():review(run)+crew(run))+'</aside></div>'
     if(overview) $('.scene').append(art)
     $('#filter').onchange=e=>{filter=e.target.value;render();$('#filter').focus()}
   }
@@ -248,6 +267,15 @@ document.addEventListener('click',e=>{
   if(a==='log')saveFile('events.jsonl',run.events.map(e=>JSON.stringify(e)).join('\n'))
   if(a==='patch')saveFile('review.patch',run.patch)
   if(a==='report')saveFile('report.md',run.report)
+  if(a.startsWith('qdiff')) {
+    const item=(db.queue??[])[Number(a.slice(5))]
+    if(item)modal(item.issue.rule+' · '+item.issue.file,'<p>'+esc(item.issue.message)+'</p><pre class="new">'+esc(item.patch)+'</pre><p>Local draft only. Nothing is pushed or merged automatically.</p>')
+  }
+  if(a.startsWith('qapp')||a.startsWith('qrej')) {
+    const status=a.startsWith('qapp')?'approved':'rejected'
+    const item=(db.queue??[])[Number(a.slice(4))]
+    if(item)void fetch('/api/queue/decision',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({runId:item.runId,key:item.key,status})}).then(async r=>{const j=await r.json();if(!r.ok)throw Error(j.error);notify('Draft '+status);await sync()}).catch(err=>notify(err.message||'Could not save decision'))
+  }
   if(a==='crew')modal('Agent crew',team.map(([name,desc,,color],i)=>'<div class="agent"><span class="bot '+color+'">'+robot(i)+'</span><div>'+name+'<small>'+desc+'</small></div></div>').join('')+'<p>Omega saves each handoff. Scout and repair use Tirion in live runs. Verification and patrol use deterministic tools.</p>')
   if(a.startsWith('agent')) {
     const [name,desc,role]=team[Number(a.slice(5))]
