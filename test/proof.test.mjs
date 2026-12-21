@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { hasNestedTernary, prove } from '../src/proof.mjs'
 
-const source = readFileSync('sample/pricing.js', 'utf8')
+const source = readFileSync('test/fixtures/original-pricing.txt', 'utf8')
 const contract = JSON.parse(readFileSync('sample/contract.json', 'utf8'))
 const price = body => `export default function price(input) { ${body} }`
 
