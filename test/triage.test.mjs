@@ -186,3 +186,53 @@ test('console exposes triage queue and saves local approval decisions', async t 
   const after = await (await fetch(base + '/api/state')).json()
   assert.equal(after.queue[0].decision.status, 'approved')
 })
+
+test('runTriageCycle records held items when a worker throws and handles missing files', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'tnm-triage-err-'))
+  const repoDir = mkdtempSync(join(tmpdir(), 'tnm-src-err-'))
+  t.after(() => {
+    rmSync(dir, { recursive: true, force: true })
+    rmSync(repoDir, { recursive: true, force: true })
+  })
+  mkdirSync(join(repoDir, 'src'), { recursive: true })
+  writeFileSync(join(repoDir, 'src/a.mjs'), 'export const a = 1\n')
+
+  const present = { key: 'err1', rule: 'javascript:S4036', severity: 'MINOR', type: 'VULNERABILITY', file: 'src/a.mjs', line: 1, message: 'fix path' }
+  const missing = { key: 'miss1', rule: 'javascript:S4036', severity: 'MINOR', type: 'VULNERABILITY', file: 'src/gone.mjs', line: 1, message: 'gone' }
+  const res = await runTriageCycle({
+    dir,
+    repoDir,
+    project: 'p',
+    expectedSha: 'abc',
+    maxIssues: 5,
+    workers: {
+      listIssues: async () => ({ baseline: 'OK', revision: 'abc', stale: false, issues: [present, missing] }),
+      repair: async () => { throw new Error('rate limited') },
+      verify: async () => ({ ok: false, stage: 'tests', output: 'never' })
+    }
+  })
+  assert.equal(res.processed, 1)
+  assert.equal(res.items[0].status, 'held')
+  assert.match(readFileSync(join(dir, 'morning-report.md'), 'utf8'), /Held: \*\*1\*\*/)
+})
+
+test('verifyCandidate defaultTestRunner executes isolated node tests', async t => {
+  const repoDir = mkdtempSync(join(tmpdir(), 'tnm-default-runner-'))
+  t.after(() => rmSync(repoDir, { recursive: true, force: true }))
+  mkdirSync(join(repoDir, 'test'), { recursive: true })
+  writeFileSync(join(repoDir, 'a.mjs'), 'export const n = 1\n')
+  writeFileSync(join(repoDir, 'test/a.test.mjs'), "import { test } from 'node:test'\nimport assert from 'node:assert/strict'\nimport { n } from '../a.mjs'\ntest('n is 2', () => assert.equal(n, 2))\n")
+
+  const pass = await verifyCandidate({ repoDir, file: 'a.mjs', source: 'export const n = 1\n', candidate: 'export const n = 2\n' })
+  assert.equal(pass.ok, true)
+  const fail = await verifyCandidate({ repoDir, file: 'a.mjs', source: 'export const n = 1\n', candidate: 'export const n = 3\n' })
+  assert.equal(fail.ok, false)
+  assert.equal(fail.stage, 'tests')
+})
+
+test('triage-shift CLI skips bad args and reports usage', async () => {
+  const { execFile } = await import('node:child_process')
+  const { promisify } = await import('node:util')
+  const exec = promisify(execFile)
+  await assert.rejects(exec(process.execPath, ['src/triage-shift.mjs', '../bad']), /Usage:/)
+})

@@ -76,9 +76,23 @@ The next step is appeal. The scout and first repair each start once. Replace dem
 3. For the live Sonar watcher, provide SONAR_PROJECT_KEY and SONAR_TOKEN through your local secret manager. Run `npm start -- night sonar-watch`. This separate six-hour mode polls the main project every five minutes. It accepts only unresolved javascript:S3358 code smells for sample/pricing.js and processes each finding key once. It may find nothing. Keep the checkout aligned with the analyzed main branch.
 4. Inspect the patch on a clean feature branch. Run `git apply --check runs/my-fix/review.patch` before applying. Use the confirmed draft action or open a PR manually. CI compares the proposed pricing function to the PR base, reruns the suite and scans the revision. The baseline gate in the report never certifies a candidate. Only a reviewer should merge.
 
+## Live SonarQube triage & morning review queue
+
+In addition to the shadow pricing patrol (`src/shift.mjs`), `src/triage-shift.mjs` runs a continuous multi-agent loop against live open SonarQube issues:
+
+```sh
+node src/triage-shift.mjs triage-dec22 --hours 6 --interval-ms 300000 --max-issues 1
+```
+
+1. **Freshness check (`src/sonar.mjs`)** — pulls open issues from SonarQube Cloud and verifies the analyzed commit matches `origin/main` before allowing any edits. Stale scans are blocked.
+2. **Prioritized triage (`src/triage.mjs`)** — ranks issues by severity (`BLOCKER` → `INFO`) and type (`VULNERABILITY` → `BUG` → `CODE_SMELL`), skipping unsafe paths and already-processed keys.
+3. **Omega workflow (`@future-agi/omega-core`)** — runs `repair` → `challenge` → `appeal` → `reverify` with sync checkpoints (`omega.json` + `tools.jsonl`). If isolated verification fails, Tirion receives the failure output for one revision attempt.
+4. **Isolated verification** — copies the repo into a temp directory (never touching live files), runs `node --check`, and executes `node --test test/*.test.mjs`.
+5. **Local draft queue** — stages verified unified diffs under `runs/<id>/drafts/` and `runs/<id>/queue.json` plus `runs/<id>/morning-report.md`. Approve or reject them in **Reports → Morning review queue** at [http://127.0.0.1:4173/#reports](http://127.0.0.1:4173/#reports). Nothing is pushed or merged automatically.
+
 ## Boundaries and attribution
 
-Tirion wrote the GitHub adapter, the console API and its initial tests, the shipping app, proof interpreter, worker adapter, shift runner, overnight audit and associated tests. Codex built the browser interface and basket comparison endpoint and assisted with design, Omega orchestration, Sonar integration, integration fixes, reporting, CI and verification. Omega Core 1.9.0 runs the workflow through AgentWorkflowRunner, registered model providers, tools, checkpoint resume and a file journal. The provider adapter invokes Tirion directly. See [Omega cookbook 39](https://github.com/future-agi/omega/tree/main/examples/cookbook/39-crash-safe-workflow).
+Tirion wrote the GitHub adapter, the console API and its initial tests, the shipping app, proof interpreter, worker adapter, shift runner, overnight audit and associated tests. **Additional AI tools used besides Tirion:** Codex (initial UI, Omega orchestration, Sonar integration, reporting, CI, and verification) and Antigravity / Gemini (live SonarQube triage engine, isolated verification, morning review queue, coverage fixes, and documentation). Omega Core 1.9.0 runs the workflow through AgentWorkflowRunner, registered model providers, tools, checkpoint resume and a file journal. The provider adapter invokes Tirion directly. See [Omega cookbook 39](https://github.com/future-agi/omega/tree/main/examples/cookbook/39-crash-safe-workflow).
 
 The verifier interprets a restricted expression grammar and rejects unsupported constructs, including calls and mutations. It checks equivalence on finite sets. It cannot establish that the original policy was correct or prove equivalence for arbitrary JavaScript. A separate shipping policy test checks the published sample. See [the demo plan](docs/demo.md).
 
