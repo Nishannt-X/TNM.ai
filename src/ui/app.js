@@ -193,7 +193,7 @@ function render() {
   $('nav').innerHTML=Object.entries(labels).map(([k,v])=>'<a href="'+esc('#'+(k==='branch'?'tools':k))+'" '+(page===k?'aria-current="page"':'')+'>'+icon(k,16)+v+'</a>').join('')
   run=id?db.runs.find(r=>r.id===id):db.runs.find(r=>status(r)==='Running')??db.runs[0]
   document.title=labels[page]+' · TNM.ai'
-  if(page==='branch'){toolsPage();return}
+  if(page==='branch'){toolsPage().catch(()=>{$('#offline').hidden=false});return}
   if(page==='contracts')main.innerHTML=contracts()
   else if(!run)main.innerHTML=header(labels[page],launch())+'<section class="panel detail"><h2>'+(id?'Run unavailable':'Start your first shift')+'</h2><p>Launch a scripted demo to see Omega reject a faulty patch and verify its replacement.</p>'+link('runs','View all runs','button')+'</section>'
   else if(page!=='overview' && !id)main.innerHTML=runList(page==='reports')
@@ -318,19 +318,18 @@ function openBasket(r) {
       $('#quotes').textContent='Enter $0–100 and a whole weight from 0 to 20.'
       return
     }
-    try{
-      const body={id:r.id,subtotal:Math.round(fields[0].valueAsNumber*100),weight:fields[1].valueAsNumber,member:$('#member').checked,express:$('#express').checked}
-      const res=await fetch('/api/basket',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
-      const prices=await res.json()
-      if(!res.ok)throw Error()
-      if(ticket!==seq || !$('#quotes'))return
-      $('#quotes').innerHTML=[['original','Original'],['rejected','Rejected patch'],['candidate','Candidate']].filter(([key])=>prices[key]!=null).map(([k,label])=>
-        '<div>'+label+'<b class="'+(prices[k]!==prices.original?'red':k==='candidate'?'mint':'')+'">$'+prices[k].toFixed(2)+'</b></div>').join('')
-    }catch{if($('#quotes'))$('#quotes').textContent='Could not compare these prices.'}
+    const body={id:r.id,subtotal:Math.round(fields[0].valueAsNumber*100),weight:fields[1].valueAsNumber,member:$('#member').checked,express:$('#express').checked}
+    const res=await fetch('/api/basket',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
+    const prices=await res.json()
+    if(!res.ok)throw Error()
+    if(ticket!==seq || !$('#quotes'))return
+    $('#quotes').innerHTML=[['original','Original'],['rejected','Rejected patch'],['candidate','Candidate']].filter(([key])=>prices[key]!=null).map(([k,label])=>
+      '<div>'+label+'<b class="'+(prices[k]!==prices.original?'red':k==='candidate'?'mint':'')+'">$'+prices[k].toFixed(2)+'</b></div>').join('')
   }
-  $('#basket').oninput=compare
-  dialog.querySelectorAll('[data-price]').forEach(b=>b.onclick=()=>{$('#amount').value=b.dataset.price;compare()})
-  compare()
+  const update=()=>compare().catch(()=>{if($('#quotes'))$('#quotes').textContent='Could not compare these prices.'})
+  $('#basket').oninput=update
+  dialog.querySelectorAll('[data-price]').forEach(b=>b.onclick=()=>{$('#amount').value=b.dataset.price;update()})
+  update()
 }
 
 const external = (label, url) => '<a class="text" target="_blank" rel="noreferrer" href="'+esc(url)+'">'+esc(label)+icon('external',14)+'</a>'

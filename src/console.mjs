@@ -131,7 +131,7 @@ function matchesPatch({ source, candidate, patch }) {
   const header = '--- a/sample/pricing.js\n+++ b/sample/pricing.js\n'
   if (!patch.startsWith(header) || !patch.endsWith('\n') || source === candidate) return false
   const lines = patch.slice(header.length, -1).split('\n')
-  const original = source.match(/[^\n]*\n|[^\n]+$/g) ?? []
+  const original = source.split(/(?<=\n)/)
   const result = []
   let cursor = 0
   let i = 0
@@ -337,7 +337,7 @@ export function createConsole(cwd = project, start = launch) {
         return res.end(text)
       }
       requireThat(req.method === 'POST', 405, 'Method not allowed')
-      requireThat(req.headers.origin === 'http://' + host, 403, 'Invalid origin')
+      requireThat(req.headers.origin === `http://127.0.0.1:${req.socket.localPort}`, 403, 'Invalid origin')
       requireThat(req.headersDistinct['content-type']?.length === 1 &&
         /^application\/json(?:\s*;\s*charset=utf-8)?$/i.test(req.headers['content-type']), 415, 'Expected application/json')
       res.end(JSON.stringify(await post(path, await bodyOf(req))))

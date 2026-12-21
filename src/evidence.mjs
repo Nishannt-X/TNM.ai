@@ -1,5 +1,5 @@
-import { readFileSync } from 'node:fs'
-import { pathToFileURL } from 'node:url'
+import { constants, closeSync, fstatSync, lstatSync, openSync, readFileSync, readdirSync } from 'node:fs'
+import { join } from 'node:path'
 
 export function inspectLog(rows) {
   const batches = rows.filter(row => row.role === 'patrol' && row.event === 'batch')
@@ -23,8 +23,20 @@ export function inspectLog(rows) {
   return { batches: batches.length, findings }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const rows = readFileSync(process.argv[2], 'utf8').trim().split('\n').map(line => JSON.parse(line))
+export function readPatrolLog(path) {
+  const id = /^runs\/([\w-]{1,80})\/night-shift\.jsonl$/.exec(path)?.[1]
+  if (!id || !lstatSync('runs').isDirectory()) throw new Error('Expected runs/<id>/night-shift.jsonl')
+  const run = readdirSync('runs', { withFileTypes: true }).find(entry => entry.isDirectory() && entry.name === id)
+  if (!run) throw new Error('Unknown patrol directory')
+  const fd = openSync(join('runs', run.name, 'night-shift.jsonl'), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+  try {
+    if (!fstatSync(fd).isFile()) throw new Error('Expected a regular patrol log')
+    return readFileSync(fd, 'utf8')
+  } finally { closeSync(fd) }
+}
+
+if (import.meta.main) {
+  const rows = readPatrolLog(process.argv[2]).trim().split('\n').map(line => JSON.parse(line))
   const result = inspectLog(rows)
   console.log(result)
   if (result.findings.length) process.exitCode = 1
