@@ -7,7 +7,7 @@ import { join, resolve } from 'node:path'
 import { setImmediate } from 'node:timers/promises'
 import { createConsole } from '../src/console.mjs'
 
-const source = readFileSync('sample/pricing.js', 'utf8')
+const source = readFileSync('test/fixtures/original-pricing.txt', 'utf8')
 const contract = JSON.parse(readFileSync('sample/contract.json', 'utf8'))
 const candidate = `export default function price(input) {
   if (input.express) return 12 + input.weight * 2
