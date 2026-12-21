@@ -28,7 +28,7 @@ const patch = header + `@@ -1,5 +1,5 @@
 `
 const event = (name, data = {}) => JSON.stringify({ role: 'release', event: name, at: new Date().toISOString(), data }) + '\n'
 
-async function fixture(t) {
+async function fixture(t, services) {
   mkdirSync('runs', { recursive: true })
   assert.ok(lstatSync('runs').isDirectory())
   const cwd = resolve(mkdtempSync('runs/console-'))
@@ -41,7 +41,7 @@ async function fixture(t) {
   const server = createConsole(cwd, (dir, mode, id) => {
     assert.equal(dir, cwd)
     return new Promise(finish => jobs.push({ mode, id, finish }))
-  })
+  }, services)
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
   t.after(() => new Promise(done => server.close(done)))
@@ -204,4 +204,57 @@ test('public draft requires confirmation and an approved non-demo repair', async
   assert.equal((await call('/api/publish', {id, confirm})).status, 409)
   release('real', 'live')
   assert.equal((await call('/api/publish', {id:'real', confirm})).status, 409)
+})
+
+test('repository routes inspect and analyze a pinned file, with confirmation for model use', async t => {
+  const repo = 'example/project'
+  const sha = 'a'.repeat(40)
+  const path = 'sample/pricing.js'
+  const { call } = await fixture(t, {
+    async inspect(name) {
+      assert.equal(name, repo)
+      return { repo, sha, files: [path] }
+    },
+    async readSource(name, revision, file) {
+      assert.deepEqual([name, revision, file], [repo, sha, path])
+      return source
+    },
+    async proposeRepair(_root, target, original) {
+      assert.deepEqual(target, { repo, sha, path, line: 3 })
+      assert.equal(original, source)
+      return { candidate }
+    }
+  })
+  assert.deepEqual((await call('/api/inspect', { repo })).body, { repo, sha, files: [path] })
+  const analysis = await call('/api/analyze', { repo, sha, path })
+  assert.equal(analysis.status, 200)
+  assert.match(analysis.body.findings[0].text, /return input.express/)
+  const request = { repo, sha, path, line: analysis.body.findings[0].line }
+  assert.equal((await call('/api/propose', request)).status, 400)
+  assert.deepEqual((await call('/api/propose', { ...request, confirm: true })).body, { candidate })
+})
+
+test('approved live repair publishes once and returns the saved draft', async t => {
+  const repo = 'Nishannt-X/TNM.ai'
+  const url = 'https://github.com/Nishannt-X/TNM.ai/pull/37'
+  const sha = 'a'.repeat(40)
+  let published = 0
+  const { call, release, state } = await fixture(t, {
+    async inspect(name) {
+      assert.equal(name, repo)
+      return { sha }
+    },
+    async draft(input) {
+      assert.deepEqual(input, { repo, path: 'sample/pricing.js', source, candidate, sha })
+      published++
+      return { number: 37, url }
+    }
+  })
+  const id = 'ready'
+  release(id, 'live')
+  assert.equal((await call('/api/decision', { id, status: 'approved' })).status, 200)
+  assert.deepEqual((await call('/api/publish', { id, confirm: repo })).body, { number: 37, url })
+  assert.deepEqual((await call('/api/publish', { id, confirm: repo })).body, { url })
+  assert.equal((await state()).runs[0].pull, url)
+  assert.equal(published, 1)
 })

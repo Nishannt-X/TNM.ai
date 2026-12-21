@@ -1,3 +1,4 @@
+import { renderToolStatus } from './tool-status.js'
 import { landscape } from './sky.js'
 const $ = s => document.querySelector(s)
 const main = $('#main'), dialog = $('dialog')
@@ -328,8 +329,8 @@ function openBasket(r) {
   }
   const update=()=>compare().catch(()=>{if($('#quotes'))$('#quotes').textContent='Could not compare these prices.'})
   $('#basket').oninput=update
-  dialog.querySelectorAll('[data-price]').forEach(b=>b.onclick=()=>{$('#amount').value=b.dataset.price;update()})
-  update()
+  dialog.querySelectorAll('[data-price]').forEach(b=>b.onclick=()=>{$('#amount').value=b.dataset.price;void update()})
+  void update()
 }
 
 const external = (label, url) => '<a class="text" target="_blank" rel="noreferrer" href="'+esc(url)+'">'+esc(label)+icon('external',14)+'</a>'
@@ -343,13 +344,14 @@ async function toolsPage(){
     const res=await fetch('/api/tools')
     if(!res.ok)throw Error()
     const {tirion,omega,key,gate}=await res.json()
-    panel.innerHTML='<h2>Your tools</h2><h3>Tirion</h3><p>'+esc(tirion??'CLI unavailable')+'<br>Writes proposed repairs. Open Terminal and run <code>tirion command-center</code> to see recent coding sessions.</p>'+
+    panel.innerHTML='<h2>Your tools</h2><h3>Tirion</h3><p><span id="tirion-version"></span><br>Writes proposed repairs. Open Terminal and run <code>tirion command-center</code> to see recent coding sessions.</p>'+
       external('Tirion guide','https://www.tirioncode.com/reference/sessions/command-center/')+
-      '<hr><h3>Omega</h3><p>Core '+esc(omega)+' · Coordinates the agents and records checkpoints. See each step in Runs.</p>'+
+      '<hr><h3>Omega</h3><p>Core <span id="omega-version"></span> · Coordinates the agents and records checkpoints. See each step in Runs.</p>'+
       link('runs','Open runs '+icon('arrow'),'text')+
-      '<hr><h3>SonarQube Cloud</h3><p>Checks code quality in GitHub Actions. '+(key?'Main gate · '+esc(gate??'No public result yet'):'Import the GitHub repository to connect your project.')+'</p>'+
-      external(key?'Open project':'Set up SonarQube',key?'https://sonarcloud.io/dashboard?id='+encodeURIComponent(key):'https://sonarcloud.io/')+
+      '<hr><h3>SonarQube Cloud</h3><p>Checks code quality in GitHub Actions. <span id="sonar-status"></span></p>'+
+      '<a class="text" id="sonar-project" target="_blank" rel="noreferrer"></a>'+
       '<hr>'+external('View GitHub checks','https://github.com/Nishannt-X/TNM.ai/actions')
+    renderToolStatus(panel,{tirion,omega,key,gate})
   }catch{panel.textContent='Could not check tools. Reload to retry.'}
 }
 async function repoPost(action,data){

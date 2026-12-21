@@ -21,7 +21,7 @@ Open [Tools](http://127.0.0.1:4173/#tools) in the running console. Tirion is the
 
 ### Inspect a public repository
 
-Sign in to the GitHub CLI with `gh auth login`. Enter a public GitHub URL or owner/name, inspect the default branch and select a regular JS or TS file up to 32 KiB. TNM lists up to 500 eligible files. It never installs dependencies from the inspected project or executes that code.
+Install GitHub CLI at `/opt/homebrew/bin/gh`, `/usr/local/bin/gh`, or `/usr/bin/gh` and sign in with `gh auth login`. Enter a public GitHub URL or owner/name, inspect the default branch and select a regular JS or TS file up to 32 KiB. TNM lists up to 500 eligible files. It never installs dependencies from the inspected project or executes that code.
 
 Choose Analyze file to find nested conditional returns in block statements. This is a local syntax check independent of SonarQube. **Send to Tirion** shares the selected statement with the configured model. Omega compares the conditions and leaf expressions in order, retries once and offers a proposed file for download. This structural check cannot replace repository tests. Other languages get repository metadata only.
 

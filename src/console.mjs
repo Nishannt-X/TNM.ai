@@ -16,6 +16,7 @@ const hours = [1, 6, 12]
 const statuses = ['approved', 'rejected']
 const assets = new Map([
   ['/', ['index.html', 'text/html']], ['/app.js', ['app.js', 'text/javascript']],
+  ['/tool-status.js', ['tool-status.js', 'text/javascript']],
   ['/sky.js', ['sky.js', 'text/javascript']], ['/style.css', ['style.css', 'text/css']]
 ])
 const stat = path => lstatSync(path, { throwIfNoEntry: false })
@@ -192,7 +193,9 @@ async function bodyOf(req) {
   return body
 }
 
-export function createConsole(cwd = project, start = launch) {
+export function createConsole(cwd = project, start = launch, {
+  inspect = inspectRepo, readSource = getSource, draft = openDraft, proposeRepair = propose
+} = {}) {
   const root = join(cwd, 'runs')
   const authorization = join(root, '.contract.json')
   let busy = false
@@ -245,11 +248,11 @@ export function createConsole(cwd = project, start = launch) {
     publishing = true
     try {
       requireThat(await verified(cwd,item),409,'Patch verification failed')
-      const { sha } = await inspectRepo(projectRepo)
+      const { sha } = await inspect(projectRepo)
       const current = snapshot(root,id)
       requireThat(current?.binding === item.binding && current.run.decision?.status === 'approved',409,'Approval changed')
       const { source, candidate } = item.run
-      const pr = await openDraft({repo:projectRepo, path:'sample/pricing.js', sha, source, candidate})
+      const pr = await draft({repo:projectRepo, path:'sample/pricing.js', sha, source, candidate})
       save(join(root,id,'draft.json'), { binding:item.binding, number:pr.number })
       return pr
     } finally { publishing=false }
@@ -262,16 +265,16 @@ export function createConsole(cwd = project, start = launch) {
       requireThat(count === 2 && validId(id) && body.confirm === projectRepo,400,'Confirm the target repository')
       return publish(id)
     }
-    if (path === '/api/inspect') return inspectRepo(body.repo)
+    if (path === '/api/inspect') return inspect(body.repo)
     if (path === '/api/analyze' || path === '/api/propose') {
       const { repo, sha, path: file, line } = body
-      const source = await getSource(repo,sha,file)
+      const source = await readSource(repo,sha,file)
       if (path === '/api/analyze') return { findings:analyze(source,file).map(({line,text})=>({line,text})) }
       requireThat(Number.isSafeInteger(line) && body.confirm === true,400,'Confirm the selected code')
       ensureRoot()
       requireThat(!busy,409,'Another job is running')
       busy=true
-      try { return await propose(root,{repo,sha,path:file,line},source) }
+      try { return await proposeRepair(root,{repo,sha,path:file,line},source) }
       finally { busy=false }
     }
     if (path === '/api/basket') {

@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process'
+import { accessSync, constants } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { isUtf8 } from 'node:buffer'
 
@@ -10,12 +11,26 @@ function check(ok, message = 'Unexpected GitHub response') {
   if (!ok) throw new Error(message)
 }
 
+// Resolve only standard installation paths. The console also runs from IDEs with custom PATHs.
+export function githubExecutable() {
+  for (const file of ['/opt/homebrew/bin/gh', '/usr/local/bin/gh', '/usr/bin/gh']) {
+    try {
+      accessSync(file, constants.X_OK)
+      return file
+    } catch {
+      // Try the next standard installation directory.
+    }
+  }
+  throw new Error('GitHub CLI is unavailable in a standard installation directory')
+}
+
 // JSON on stdin avoids shell interpretation, gh field expansion and argv size limits.
 function gh(endpoint, body = undefined) {
   return new Promise((resolve, reject) => {
     const args = ['api', '--hostname', 'github.com', endpoint]
     if (body) args.push('--method', 'POST', '--input', '-')
-    const child = execFile('gh', args, { timeout: 30000, maxBuffer: 64 * 1024 * 1024 }, (error, stdout) => {
+    const executable = githubExecutable()
+    const child = execFile(executable, args, { timeout: 30000, maxBuffer: 64 * 1024 * 1024 }, (error, stdout) => {
       if (error) return reject(new Error('GitHub API request failed'))
       try { resolve(JSON.parse(stdout)) } catch { reject(new Error('Invalid GitHub JSON')) }
     })
