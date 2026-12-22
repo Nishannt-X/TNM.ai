@@ -624,7 +624,7 @@ export async function runShift(argv, overrides = {}) {
     }
   }
 
-  while (Date.now() < deadline && !stopping) {
+  while (Date.now() < deadline) {
     const tickStart = Date.now()
     state.cycle++
     save(metaFile, state)
