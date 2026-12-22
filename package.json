@@ -8,9 +8,9 @@
     "build": "tsc --noEmit",
     "start": "node src/shift.mjs",
     "test": "node --test test/*.test.mjs",
-    "coverage": "mkdir -p coverage && node --experimental-test-coverage --test-coverage-include=\"src/**\" --test-coverage-include=\"sample/**\" --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=coverage/lcov.info test/*.test.mjs",
+    "coverage": "mkdir -p coverage && node --experimental-test-coverage --test-coverage-include=\"src/**\" --test-coverage-include=\"sample/**\" --test-coverage-include=\"shop/**\" --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=coverage/lcov.info test/*.test.mjs",
     "replay": "node src/replay.mjs",
-    "lint": "for f in src/*.mjs src/ui/*.js test/*.mjs sample/*.js; do node --check \"$f\" || exit 1; done",
+    "lint": "for f in src/*.mjs src/ui/*.js test/*.mjs sample/*.js shop/*.mjs; do node --check \"$f\" || exit 1; done",
     "web": "node src/console.mjs"
   },
   "dependencies": {
