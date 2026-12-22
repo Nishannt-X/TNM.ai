@@ -335,7 +335,7 @@ export async function runNight(argv, overrides = {}) {
     return {
       work: (prompt, cwd) => deps.agent(prompt, { cwd, role: state.current.job.agent, mode: 'edit' }),
       review: async (prompt, cwd) => {
-        const reply = await deps.agent(prompt, { cwd, role: 'reviewer', mode: 'read' })
+        const reply = await deps.agent(prompt, { cwd, role: 'reviewer', mode: 'probe' })
         state.counts.reviews++
         if (reply.result?.verdict === 'approve') state.counts.approvals++
         return reply

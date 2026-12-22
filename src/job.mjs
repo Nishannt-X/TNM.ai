@@ -7,7 +7,7 @@ import {
 } from '@future-agi/omega-core'
 import { parseReview } from './triage.mjs'
 import { parseResult } from './worker.mjs'
-import { createWorkspace, readPatch } from './workspace.mjs'
+import { applyToCopy, createWorkspace, readPatch } from './workspace.mjs'
 
 // One agent job as one durable Omega workflow: up to three rounds of work, independent checks and review.
 // A round that is accepted ends the job; later rounds do nothing. The workspace and omega.json live in
@@ -203,7 +203,8 @@ export function buildReviewPrompt({ job, patch, check }) {
   const removed = Number(check?.removedTestLines) || 0
   const hunter = job.kind === 'bughunt'
   const lines = [
-    'You are a strict but fair senior reviewer. You cannot edit anything or run commands: judge the material below. You may read shop/SPEC.md and the code in your working directory.',
+    'You are a strict but fair senior reviewer. Your working directory is your own copy of the project with the change applied. You cannot edit files, but you can read everything and run node.',
+    'Do not trust the summary or the tests. Try to break the change: for the claims that matter most, run small experiments with `node --input-type=module -e "..."` on inputs the tests do not cover (limits, zero, repeated items, wrong order, very large values, rounding, inputs that must not be mutated). Five to ten well-chosen inputs are enough.',
     '',
     `# The job (${job.kind}): ${job.title ?? job.id}`,
     String(job.goal ?? ''),
@@ -220,12 +221,13 @@ export function buildReviewPrompt({ job, patch, check }) {
     '',
     '# How to judge',
     'Request changes ONLY for a concrete defect you can point at: wrong behaviour against shop/SPEC.md or the criteria, a hidden regression, or a meaningless test (one that cannot fail, or asserts nothing real).',
+    'When you request changes, give the exact input, what the contract says should happen, and what really happens.',
     'Style opinions and theoretical risks are not defects: put them in the notes and approve.',
     ...(job.kind === 'contract' ? ['For a contract, request changes if the rule goes beyond shop/SPEC.md, only covers the single reported case, or is unclear to a person who must approve it.'] : []),
     ...(hunter ? ['For a bug hunt, confirm that the spec sentence quoted in each test really supports that failing test. If a test demands behaviour the spec does not state, request changes and name the test.'] : []),
     '',
     'End with exactly one last line:',
-    'RESULT: {"verdict": "approve" or "request_changes", "risk": "low" or "medium" or "high", "notes": "short, concrete"}'
+    'RESULT: {"verdict": "approve" or "request_changes", "risk": "low" or "medium" or "high", "notes": "short and concrete, including what you tried"}'
   ]
   return lines.join('\n')
 }
@@ -420,7 +422,11 @@ export async function runJob({ job, dir, from, modulesDir, workers, log = () => 
       const { patch } = await readPatch(ws)
       let review
       try {
-        review = reviewFrom(await workers.review(buildReviewPrompt({ job, patch, check: state.check }), ws))
+        // The Reviewer experiments in its own copy, so nothing it does can reach the change under review.
+        const copy = join(dir, 'review')
+        await applyToCopy({ from, to: copy, patch, modulesDir })
+        review = reviewFrom(await workers.review(buildReviewPrompt({ job, patch, check: state.check }), copy))
+        rmSync(copy, { recursive: true, force: true })
       } catch (error) {
         if (hasKind(error)) throw error
         review = { verdict: 'request_changes', risk: 'high', notes: 'Reviewer failed: ' + clip(String(error?.message ?? error), 300) }

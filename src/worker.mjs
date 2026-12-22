@@ -143,7 +143,7 @@ export function agentArgs(prompt, route, mode = 'edit') {
   return [
     '--prompt', prompt, '--no-subagents', '--ephemeral', '--access', 'workspace', '--shell-sandbox', 'required',
     '--prompt-permission-mode', 'fail-on-ask', '--max-model-requests', '45',
-    ...(mode === 'read' ? ['--deny-tool', 'Edit', '--deny-tool', 'Bash'] : []),
+    ...(mode === 'read' ? ['--deny-tool', 'Edit', '--deny-tool', 'Bash'] : mode === 'probe' ? ['--deny-tool', 'Edit'] : []),
     ...route.args
   ]
 }
@@ -301,9 +301,9 @@ function finishedEarly({ stdout = '', stderr = '', killed = false, code = 0 }) {
 }
 
 /**
- * Run one Tirion agent with real tools in `cwd`. mode 'read' denies Edit and Bash.
+ * Run one Tirion agent with real tools in `cwd`. mode 'read' denies Edit and Bash, 'probe' denies only Edit.
  * @param {string} prompt
- * @param {{ cwd: string, role?: string, mode?: 'edit' | 'read', timeoutMs?: number }} options
+ * @param {{ cwd: string, role?: string, mode?: 'edit' | 'read' | 'probe', timeoutMs?: number }} options
  * @returns {Promise<{ text: string, result: any }>}
  */
 export async function agent(prompt, { cwd, role = 'agent', mode = 'edit', timeoutMs = AGENT_TIMEOUT_MS }) {

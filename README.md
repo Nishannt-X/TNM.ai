@@ -21,7 +21,7 @@ Every team has a list nobody gets to: small features, code that no longer matche
 | **Contract Keeper** | A rule that stops that kind of bug, for you to approve once | The rule's test must fail on the code from before the fix |
 | **Sonar Fixer** | Fixes for real SonarQube findings | Tests pass, nothing is suppressed, and SonarQube scans it again |
 | **Mutation Hunter** | Tests for bugs the suite would miss | At least 40% of the listed surviving planted bugs must now be caught |
-| **Reviewer** | A second opinion from a separate, read-only Tirion session | It must point at a concrete defect to send work back |
+| **Reviewer** | An attempt to break every change, in its own copy | It runs its own experiments, and must give the exact failing input to send work back |
 | **Sentinel** | A tested commit on the night branch | The suite runs again after each commit, and a failure rolls it back. GitHub Actions and SonarQube then check the push |
 
 ## How a job works

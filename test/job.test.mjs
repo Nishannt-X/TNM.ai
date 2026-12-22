@@ -132,7 +132,7 @@ test('buildWorkPrompt makes a strong engineer for every kind', () => {
 test('buildReviewPrompt is strict but fair and read-only material', () => {
   const patch = 'diff --git a/shop/cart.mjs b/shop/cart.mjs\n+export const x = 1\n'
   const prompt = buildReviewPrompt({ job: makeJob('bughunt', { criteria: ['c1'] }), patch, check: { stage: 'proof', proof: '1 new test fail by assertion on the current code', output: 'FAIL spec test', removedTestLines: 4 } })
-  for (const pattern of [/strict but fair senior reviewer/, /cannot edit anything/, /Shipping job/, /Do the shipping thing/, /c1/, /1 new test fail by assertion/, /FAIL spec test/, /removes 4 existing test line/, /\+export const x = 1/, /ONLY for a concrete defect/, /Style opinions and theoretical risks .* approve/, /spec sentence quoted in each test really supports/, /RESULT: \{"verdict": "approve" or "request_changes", "risk": "low" or "medium" or "high", "notes"/]) {
+  for (const pattern of [/strict but fair senior reviewer/, /cannot edit files/, /Try to break the change/, /exact input/, /Shipping job/, /Do the shipping thing/, /c1/, /1 new test fail by assertion/, /FAIL spec test/, /removes 4 existing test line/, /\+export const x = 1/, /ONLY for a concrete defect/, /Style opinions and theoretical risks .* approve/, /spec sentence quoted in each test really supports/, /RESULT: \{"verdict": "approve" or "request_changes", "risk": "low" or "medium" or "high", "notes"/]) {
     assert.match(prompt, pattern)
   }
   const plain = buildReviewPrompt({ job: makeJob('repair'), patch, check: { stage: 'proof', proof: '3 tests pass', output: '3 tests passed' } })
@@ -164,9 +164,9 @@ test('runJob accepts a good first round and later rounds do nothing', async t =>
   assert.equal(env.calls.work.length, 1)
   assert.equal(env.calls.review.length, 1)
   assert.equal(env.calls.verify.length, 1)
-  // work and review run in the job's workspace; the checks get everything they need
+  // work runs in the job's workspace, the review in its own copy; the checks get everything they need
   assert.equal(env.calls.work[0].cwd, join(env.dir, 'ws'))
-  assert.equal(env.calls.review[0].cwd, join(env.dir, 'ws'))
+  assert.equal(env.calls.review[0].cwd, join(env.dir, 'review'))
   assert.deepEqual(Object.keys(env.calls.verify[0]).sort(), ['files', 'from', 'job', 'modulesDir', 'patch', 'scratch'])
   assert.equal(env.calls.verify[0].from, env.app)
   assert.equal(env.calls.verify[0].patch, result.patch)
@@ -333,16 +333,15 @@ test('a changed job starts again from scratch', async t => {
   assert.ok(env.events.some(e => e.event === 'checkpoint_reset'))
 })
 
-test('the patch is read again from the workspace after the accepted check', async t => {
+test('nothing the reviewer writes reaches the change under review', async t => {
   const env = await setup(t, {
     work: [edit('shop/cart.mjs', 'return 5', 'return 5.0')],
     review: [(prompt, cwd) => { write(cwd, 'shop/late.mjs', 'export const late = 1\n'); return APPROVE }]
   })
   const result = await env.run()
-  assert.equal(result.status, 'held')
-  assert.equal(result.reason, 'The workspace changed after the last accepted check')
-  assert.match(result.patch, /late\.mjs/)
-  assert.deepEqual(result.files.map(f => f.path).sort(), ['shop/cart.mjs', 'shop/late.mjs'])
+  assert.equal(result.status, 'accepted')
+  assert.doesNotMatch(result.patch, /late\.mjs/)
+  assert.deepEqual(result.files.map(f => f.path), ['shop/cart.mjs'])
 })
 
 // ---------- per kind, with real checks ----------
