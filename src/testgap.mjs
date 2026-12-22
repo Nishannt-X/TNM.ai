@@ -59,8 +59,14 @@ function makeWorkspace(baseDir, modulesDir, prefix) {
 
 // ---------- coverage ----------
 
+function trimSlashes(path) {
+  let end = path.length
+  while (end > 1 && path[end - 1] === '/') end--
+  return path.slice(0, end)
+}
+
 export function parseLcov(text, { root = [] } = {}) {
-  const roots = (Array.isArray(root) ? root : [root]).filter(Boolean).map(r => r.replace(/\/+$/, '') + '/')
+  const roots = (Array.isArray(root) ? root : [root]).filter(Boolean).map(r => trimSlashes(r) + '/')
   const out = {}
   let current = null
   const normalize = path => {
@@ -281,7 +287,7 @@ function hashSeed(value) {
 function seededShuffle(list, seed) {
   let state = seed || 1
   const rand = () => {
-    state = (state + 0x6D2B79F5) | 0
+    state = Math.imul(state + 0x6D2B79F5, 1)
     let t = Math.imul(state ^ (state >>> 15), 1 | state)
     t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296
@@ -636,7 +642,8 @@ export function writeTestGapReport(dir, { coverage, items }) {
 }
 
 export async function runTestGapCycle({
-  dir, baseDir, modulesDir, workers, log = (_role, _event, _data = {}) => {}, maxTargets = 1, coverage, now = () => Date.now()
+  dir, baseDir, modulesDir, workers, log = (_role, _event, _data = {}) => {}, maxTargets = 1, coverage, now = () => Date.now(),
+  prefer = [], preferOnly = false
 }) {
   mkdirSync(dir, { recursive: true })
   const queueFile = join(dir, 'tests-queue.json')
@@ -647,15 +654,17 @@ export async function runTestGapCycle({
   const verify = workers.verify ?? (input => verifyTests({ baseDir, modulesDir, ...input }))
   const save = () => writeAtomic(queueFile, JSON.stringify(items, null, 2))
 
-  const due = items.filter(i => i.status === 'deferred' && Date.parse(i.retryAfter) <= now()).slice(0, maxTargets)
+  const due = preferOnly ? [] : items.filter(i => i.status === 'deferred' && Date.parse(i.retryAfter) <= now()).slice(0, maxTargets)
   const present = target => {
     if (existsSync(join(baseDir, target.file))) return true
     log('mutation', 'skip', { file: target.file, reason: 'File not present locally' })
     return false
   }
-  const fresh = pickTargets(cov, { doneFiles: items.map(i => i.file), limit: Infinity })
-    .filter(present)
-    .slice(0, Math.max(0, maxTargets - due.length))
+  // Files requested by other agents over the event bus go first, even if coverage ranks them lower.
+  const done = new Set(items.map(i => i.file))
+  const requested = prefer.filter(file => isTestableTarget(file) && !done.has(file)).map(file => ({ file })).filter(present)
+  const ranked = preferOnly ? [] : pickTargets(cov, { doneFiles: [...done, ...requested.map(t => t.file)], limit: Infinity }).filter(present)
+  const fresh = [...requested, ...ranked].slice(0, Math.max(0, maxTargets - (preferOnly ? 0 : due.length)))
   const entryFor = file => cov instanceof Map ? cov.get(file) : cov[file]
   const plan = [
     ...due.map(item => ({ file: item.file, item })),

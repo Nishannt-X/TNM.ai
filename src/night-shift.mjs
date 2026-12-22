@@ -8,24 +8,31 @@
 //   sonar      Sonar Fixer: SonarQube issue -> Tirion repair -> isolated verify -> Tirion review -> appeal
 //   mutation   Mutation Hunter: coverage gap -> Tirion writes tests -> must kill planted mutants
 //   patrol     Counterexample: Tirion refactors the pricing rule once, then one 8,400-basket audit per tick
-// Re-running the same command resumes every lane from its Omega checkpoints.
+// Agents hand work to each other over a durable event bus (src/bus.mjs, runs/<name>/bus.json); the supervisor
+// stays the scheduler: one model lane per tick, bus tasks first (highest priority, oldest first), then routine lanes.
+// Re-running the same command resumes every lane from its Omega checkpoints and re-runs unfinished bus tasks.
 import { execFile } from 'node:child_process'
-import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { promisify } from 'node:util'
+import { MAX_REOPENS, REGRESSION_TEST, deriveTasks, loopNarratives, openBus, regressionTestSource, settleRequest } from './bus.mjs'
 import { runCrew, save } from './crew.mjs'
 import { auditBatch } from './patrol.mjs'
-import { hasNestedTernary, prove } from './proof.mjs'
+import { hasNestedTernary, prove, quote } from './proof.mjs'
 import { listProjectIssues } from './sonar.mjs'
-import { buildTestPrompt, runTestGapCycle } from './testgap.mjs'
-import { buildRepairPrompt, buildReviewPrompt, loadQueue, runTriageCycle, verifyCandidate } from './triage.mjs'
+import { buildTestPrompt, isTestableTarget, makeNewFilePatch, runTestGapCycle } from './testgap.mjs'
+import { buildRepairPrompt, buildReviewPrompt, loadQueue, reopenItem, runTriageCycle, verifyCandidate } from './triage.mjs'
 import { ask, configureRouter, repair as pricingRepair, routerStatus, scout as pricingScout } from './worker.mjs'
 
 const exec = promisify(execFile)
 const repoDir = resolve(import.meta.dirname, '..')
 const PATROL_BATCHES = 73
 const SHA = /^[0-9a-f]{40}$/
+const SAFE_TEST = /^[\w.-]+\.test\.mjs$/
+const FIXED_PATH = '/usr/bin:/bin'
+const MAX_TASK_ATTEMPTS = 3
 
 export function parseArgs(argv) {
   const name = argv[0]
@@ -63,6 +70,25 @@ function readRows(file) {
   })
 }
 
+function countBy(rows, pick) {
+  const out = {}
+  for (const row of rows) {
+    const key = pick(row)
+    if (key) out[key] = (out[key] ?? 0) + 1
+  }
+  return out
+}
+
+function handoffStats(rows) {
+  const bus = rows.filter(r => r.role === 'bus')
+  const count = event => bus.filter(r => r.event === event).length
+  const published = bus.filter(r => r.event === 'published')
+  return {
+    published: published.length, completed: count('completed'), failed: count('failed'), reclaimed: count('reclaimed'),
+    interlocks: count('interlock_on'), byType: countBy(published, r => r.data?.type)
+  }
+}
+
 export function crewStats(rows) {
   const heartbeats = rows.filter(r => r.event === 'heartbeat')
   const resumes = rows.filter(r => r.role === 'shift' && r.event === 'resume')
@@ -91,7 +117,8 @@ export function crewStats(rows) {
     mismatches: mismatches.length,
     omegaCheckpoints: omega.filter(r => r.event !== 'resume').length,
     omegaResumes: omega.filter(r => r.event === 'resume').length,
-    errors: rows.filter(r => r.event === 'error').map(r => ({ at: r.at, role: r.role, message: r.data?.message }))
+    errors: rows.filter(r => r.event === 'error').map(r => ({ at: r.at, role: r.role, message: r.data?.message })),
+    handoffs: handoffStats(rows)
   }
 }
 
@@ -104,7 +131,34 @@ export function failureLine(output) {
 const hours = ms => (ms / 3600000).toFixed(2)
 const minutes = ms => Math.round(ms / 60000)
 
-export function renderMorningReport({ name, project, state, stats, sonar, tests, patrol, router, now = Date.now() }) {
+const typeCounts = byType => Object.entries(byType ?? {}).map(([type, n]) => `${type} ${n}`).join(' · ')
+
+function handoffLines({ state, stats, sonar, bus }) {
+  const h = stats.handoffs ?? handoffStats([])
+  const lines = ['## Handoffs', '']
+  if (state.interlock) lines.push(`- ⛔ **Interlock on** since ${new Date(state.interlock.since).toISOString()}: main \`${String(state.interlock.sha).slice(0, 7)}\` fails its suite, so Sonar Fixer and Mutation Hunter are paused. Patrol keeps running.`)
+  if (!bus.length && !h.published) return [...lines, '_No agent handed work to another tonight._', '']
+  const open = bus.filter(t => t.status === 'open' || t.status === 'claimed').length
+  lines.push(`**${h.published || bus.length}** handoff(s) published (${typeCounts(h.published ? h.byType : countBy(bus, t => t.type))}) · ${h.completed} completed · ${h.failed} failed · ${open} open.`, '')
+  for (const line of loopNarratives(bus, { sonar }).slice(-16)) lines.push('- ' + line)
+  return [...lines, '']
+}
+
+function itemLabel(item) {
+  return item.kind === 'tests' ? `tests for \`${item.file}\`` : `${item.issue?.rule} \`${item.issue?.file}:${item.issue?.line}\``
+}
+
+function readyLine(item) {
+  if (item.kind === 'tests' && item.verification?.stage === 'regression') {
+    return `- 🧪 \`${item.testFile}\` regression test for \`${item.file}\` — pins the original price for a patrol counterexample (drafted without a model call). Patch: \`${item.patchFile}\``
+  }
+  if (item.kind === 'tests') {
+    return `- 🧪 \`${item.testFile}\` for \`${item.file}\` — killed **${item.verification?.killed}/${item.verification?.total}** planted mutants. Patch: \`${item.patchFile}\``
+  }
+  return `- 🔧 ${item.issue.rule} (${item.issue.severity}) \`${item.issue.file}:${item.issue.line}\` — tests passed in isolation, reviewer **${item.review?.verdict ?? 'n/a'}** (risk ${item.review?.risk ?? 'n/a'})${item.reopened ? ', after a bus retry' : ''}. Patch: \`${item.patchFile}\``
+}
+
+export function renderMorningReport({ name, project, state, stats, sonar, tests, patrol, router, bus = [], now = Date.now() }) {
   const ready = [...sonar, ...tests].filter(i => i.status === 'pending_approval')
   const held = [...sonar, ...tests].filter(i => i.status === 'held')
   const deferred = [...sonar, ...tests].filter(i => i.status === 'deferred')
@@ -122,29 +176,22 @@ export function renderMorningReport({ name, project, state, stats, sonar, tests,
     `- Counterexample patrol: **${stats.patrolBatches}/${PATROL_BATCHES}** batches, **${stats.basketsChecked.toLocaleString('en-US')}** baskets, **${stats.mismatches}** mismatches.${patrol?.state === 'rejected' ? ' Refactor rejected: ' + (patrol.reason ?? '') : ''}`,
     `- Tirion: **${stats.tirionCalls}** calls, ${stats.inputTokens.toLocaleString('en-US')} in / ${stats.outputTokens.toLocaleString('en-US')} out tokens, ~$${stats.costUsd.toFixed(2)} metered equivalent. Failovers: ${stats.failovers}${stats.failoverKinds.length ? ' (' + stats.failoverKinds.join(', ') + ')' : ''}.`,
     `- Omega: **${stats.omegaCheckpoints}** durable checkpoints, **${stats.omegaResumes}** workflow resumes.`,
+    `- Handoffs: **${stats.handoffs?.published ?? 0}** between agents, **${bus.filter(t => t.type === 'sonar.retry' && t.status === 'done').length}** loop(s) closed back into Sonar Fixer.${state.interlock ? ' **Interlock on.**' : ''}`,
     '',
     '## Ready for review',
     ''
   ]
   if (!ready.length) lines.push('_Nothing passed every gate tonight._', '')
-  for (const item of ready) {
-    if (item.kind === 'tests') {
-      lines.push(`- 🧪 \`${item.testFile}\` for \`${item.file}\` — killed **${item.verification?.killed}/${item.verification?.total}** planted mutants. Patch: \`${item.patchFile}\``)
-    } else {
-      lines.push(`- 🔧 ${item.issue.rule} (${item.issue.severity}) \`${item.issue.file}:${item.issue.line}\` — tests passed in isolation, reviewer **${item.review?.verdict ?? 'n/a'}** (risk ${item.review?.risk ?? 'n/a'}). Patch: \`${item.patchFile}\``)
-    }
-  }
-  lines.push('', '## What went wrong (honest log)', '')
+  for (const item of ready) lines.push(readyLine(item))
+  lines.push('', ...handoffLines({ state, stats, sonar, bus }))
+  lines.push('## What went wrong (honest log)', '')
   const problems = []
   for (const item of held) {
-    const label = item.kind === 'tests' ? `tests for \`${item.file}\`` : `${item.issue?.rule} \`${item.issue?.file}:${item.issue?.line}\``
     const why = item.verification?.stage === 'review' ? `reviewer requested changes: ${item.review?.notes ?? ''}` : `${item.verification?.stage}: ${failureLine(item.verification?.output)}`
-    problems.push(`- Held ${label} — ${why.slice(0, 240)}`)
+    problems.push(`- Held ${itemLabel(item)} — ${why.slice(0, 240)}${item.reopened ? ' (already retried once over the bus)' : ''}`)
   }
-  for (const item of deferred) {
-    const label = item.kind === 'tests' ? `tests for \`${item.file}\`` : `${item.issue?.rule} \`${item.issue?.file}:${item.issue?.line}\``
-    problems.push(`- Deferred ${label} — attempt ${item.attempts}, retry after ${item.retryAfter}`)
-  }
+  for (const item of deferred) problems.push(`- Deferred ${itemLabel(item)} — attempt ${item.attempts}, retry after ${item.retryAfter}`)
+  for (const task of bus.filter(t => t.status === 'failed')) problems.push(`- Handoff ${task.type} \`${task.key}\` failed — ${String(task.result?.reason ?? 'no reason').slice(0, 200)}`)
   if (stats.resumes) problems.push(`- The shift restarted ${stats.resumes} time(s); ${minutes(stats.downtimeMs)} min unobserved. Omega resumed in-flight workflows from checkpoints.`)
   if (stats.failovers) problems.push(`- Tirion failed ${stats.failovers} time(s): ${stats.failoverKinds.join(', ')}. Items were deferred, not dropped.`)
   for (const error of stats.errors.slice(-8)) problems.push(`- ${error.at} ${error.role} error: ${String(error.message ?? '').slice(0, 200)}`)
@@ -163,6 +210,7 @@ export function renderDigest({ name, stats, sonar, tests, state }) {
     `🌙 *TNM.ai Night Shift* \`${name}\` — ${state.ended ? 'done' : 'running'} after ${hours(stats.spanMs)} h`,
     `✅ ${ready} drafts ready · ⏸ ${held} held · 🔁 ${stats.resumes} restarts survived`,
     `🧮 ${stats.basketsChecked.toLocaleString('en-US')} baskets audited, ${stats.mismatches} mismatches · 🤖 ${stats.tirionCalls} Tirion calls`,
+    `🤝 ${stats.handoffs?.published ?? 0} handoffs between agents${stats.handoffs?.failed ? ` (${stats.handoffs.failed} failed)` : ''}${state.interlock ? ' · ⛔ interlock on: main is red' : ''}`,
     held ? '⚠️ Read "What went wrong" in morning-report.md before approving.' : ''
   ].filter(Boolean).join('\n')
 }
@@ -201,7 +249,214 @@ function writeAtomic(file, body) {
   renameSync(file + '.tmp', file)
 }
 
-const defaultDeps = { git, snapshot, runSuite, runTriageCycle, runTestGapCycle, runCrew, auditBatch, listProjectIssues, ask, scout: pricingScout, repair: pricingRepair, runsDir: join(repoDir, 'runs'), signals: true }
+export function copyExtraTests(extraDir, testDir) {
+  const names = existsSync(extraDir) ? readdirSync(extraDir).filter(name => SAFE_TEST.test(name)).sort() : []
+  if (names.length) mkdirSync(testDir, { recursive: true })
+  for (const name of names) copyFileSync(join(extraDir, name), join(testDir, name))
+  return names
+}
+
+// Sonar Fixer's isolated test run, plus every mutation-verified test other agents handed over (suite.extend).
+export function extraTestsRunner(extraDir) {
+  return async workDir => {
+    const extra = copyExtraTests(extraDir, join(workDir, 'test'))
+    try {
+      await exec(process.execPath, ['--test', 'test/*.test.mjs'], { cwd: workDir, env: { PATH: FIXED_PATH, HOME: workDir }, timeout: 60000, maxBuffer: 1024 * 1024 })
+      return { ok: true, stage: 'tests', output: `All tests passed in isolated workspace (+${extra.length} handed-over test file(s))` }
+    } catch (error) {
+      return { ok: false, stage: 'tests', output: String(error.stdout || error.stderr || error.message).slice(-600) }
+    }
+  }
+}
+
+const defaultDeps = { git, snapshot, runSuite, runTriageCycle, runTestGapCycle, reopenItem, runCrew, auditBatch, listProjectIssues, ask, scout: pricingScout, repair: pricingRepair, runsDir: join(repoDir, 'runs'), signals: true }
+
+const busData = task => ({ id: task.id, type: task.type, from: task.from, to: task.to, key: task.key, cause: task.cause })
+const errorText = error => String(error?.message ?? error).slice(0, 300)
+
+// Event-bus side of the supervisor: publishes derived tasks, runs the no-model ones at once and the model ones when scheduled.
+function busRuntime({ dir, bus, log, state, saveState, reopen, runSonar, runMutation, pricingSource }) {
+  const sonarFile = join(dir, 'queue.json')
+  const testsFile = join(dir, 'tests-queue.json')
+  const extraDir = join(dir, 'extra-tests')
+
+  function finish(task, ok, result) {
+    if (ok) bus.complete(task.id, result)
+    else bus.fail(task.id, result)
+    log('bus', ok ? 'completed' : 'failed', { ...busData(task), ...(ok ? {} : { reason: result?.reason ?? null }) })
+  }
+
+  function claim(task) {
+    bus.claim(task.id)
+    log('bus', 'claimed', busData(task))
+  }
+
+  function suiteExtend(task) {
+    const item = loadQueue(testsFile).find(i => i.key === task.payload.itemKey)
+    if (item?.status !== 'pending_approval' || !item.testSource || !SAFE_TEST.test(String(item.testFile))) {
+      return { ok: false, result: { reason: 'Accepted test source not found in tests-queue.json' } }
+    }
+    mkdirSync(extraDir, { recursive: true })
+    writeAtomic(join(extraDir, item.testFile), item.testSource)
+    return { ok: true, result: { path: join('extra-tests', item.testFile), testFile: item.testFile } }
+  }
+
+  function regressionDraft(task) {
+    const { input, before, after } = task.payload
+    const source = pricingSource()
+    const expected = quote(source, input)
+    if (!Object.is(expected, before)) return { ok: false, result: { reason: `Witness says original price ${before}, but the original rule returns ${expected}` } }
+    const testSource = regressionTestSource({ input, expected, after })
+    const sha = createHash('sha256').update(source + '\n' + JSON.stringify(input)).digest('hex')
+    const patchFile = join('drafts', `pricing-regression-${sha.slice(0, 8)}.patch`)
+    const patch = makeNewFilePatch('test/' + REGRESSION_TEST, testSource)
+    mkdirSync(join(dir, 'drafts'), { recursive: true })
+    writeAtomic(join(dir, patchFile), patch)
+    const items = loadQueue(testsFile)
+    const key = `tests:sample/pricing.js:${sha.slice(0, 12)}`
+    const stamp = new Date().toISOString()
+    if (!items.some(i => i.key === key)) {
+      items.push({
+        key, kind: 'tests', file: 'sample/pricing.js', testFile: REGRESSION_TEST, status: 'pending_approval', createdAt: stamp, updatedAt: stamp, attempts: 0,
+        verification: { ok: true, stage: 'regression', score: 1, killed: 1, total: 1, survivors: [], output: `Original rule returns ${expected}; the refactor returned ${after}` },
+        testSource, patchFile, patch, retryAfter: null, origin: 'bus:regression',
+        rationale: 'Regression test drafted from a Counterexample Patrol witness (no model call)'
+      })
+      writeAtomic(testsFile, JSON.stringify(items, null, 2))
+    }
+    mkdirSync(extraDir, { recursive: true })
+    writeAtomic(join(extraDir, REGRESSION_TEST), testSource)
+    log('release', 'draft_ready', { file: 'sample/pricing.js', testFile: REGRESSION_TEST, ok: true, stage: 'regression', killed: 1, total: 1 })
+    return { ok: true, result: { testFile: REGRESSION_TEST, expected, patchFile } }
+  }
+
+  function interlockOn(task) {
+    const { sha } = task.payload
+    if (state.mainSha && state.mainSha !== sha) return { ok: true, result: { supersededBy: state.mainSha } }
+    const prev = state.interlock
+    if (prev?.taskId === task.id) return { hold: true }
+    const old = prev?.taskId && bus.tasks.find(t => t.id === prev.taskId)
+    if (old && old.status === 'claimed') finish(old, true, { supersededBy: sha })
+    state.interlock = { sha, since: prev?.since ?? Date.now(), taskId: task.id }
+    saveState()
+    log('bus', 'interlock_on', { sha, taskId: task.id, paused: ['sonar', 'mutation'] })
+    return { hold: true }
+  }
+
+  function liftInterlock(sha) {
+    const { taskId, since } = state.interlock
+    const pausedMs = Date.now() - since
+    delete state.interlock
+    saveState()
+    log('bus', 'interlock_off', { sha, taskId, pausedMs })
+    const task = bus.tasks.find(t => t.id === taskId)
+    if (task && (task.status === 'claimed' || task.status === 'open')) finish(task, true, { liftedBy: sha, pausedMs })
+  }
+
+  const immediate = { 'suite.extend': suiteExtend, regression: regressionDraft, interlock: interlockOn }
+
+  function runImmediate(task) {
+    claim(task)
+    let outcome
+    try {
+      outcome = immediate[task.type](task)
+    } catch (error) {
+      outcome = { ok: false, result: { reason: errorText(error) } }
+    }
+    if (!outcome.hold) finish(task, outcome.ok, outcome.result)
+  }
+
+  function publishAll(specs) {
+    for (const spec of specs) {
+      const task = bus.publish(spec)
+      if (!task) continue
+      log('bus', 'published', busData(task))
+      if (immediate[task.type]) runImmediate(task)
+    }
+  }
+
+  function drainImmediate() {
+    for (const task of bus.tasks.filter(t => t.status === 'open' && immediate[t.type])) runImmediate(task)
+  }
+
+  // Snapshot a lane's queue around a run and publish whatever the feedback rules derive from the change.
+  async function withDerive(lane, run, request = null) {
+    const file = lane === 'sonar' ? sonarFile : testsFile
+    const before = loadQueue(file)
+    let ran = false
+    try {
+      const result = await run()
+      ran = true
+      return result
+    } finally {
+      publishAll(deriveTasks({ before, after: loadQueue(file), lane, request: ran ? request : null, tests: loadQueue(testsFile) }))
+    }
+  }
+
+  async function testsRequest(task) {
+    const { file } = task.payload
+    const existing = loadQueue(testsFile).find(i => i.file === file)
+    if (existing || !isTestableTarget(file)) {
+      const settled = settleRequest(task, existing, { reason: existing ? '' : `${file} is not a testable target` })
+      publishAll(settled.tasks)
+      return { ok: settled.ok, result: { ...settled.result, reused: Boolean(existing) }, cheap: true }
+    }
+    await withDerive('mutation', () => runMutation({ prefer: [file], preferOnly: true }), task)
+    return settleRequest(task, loadQueue(testsFile).find(i => i.file === file))
+  }
+
+  async function sonarRetry(task) {
+    const { issueKey, hint } = task.payload
+    const item = loadQueue(sonarFile).find(i => i.key === issueKey)
+    if (!item) return { ok: false, result: { reason: 'Sonar item not found in queue.json' }, cheap: true }
+    const reopened = (item.reopened ?? 0) >= MAX_REOPENS
+    if (reopened && item.status !== 'deferred') return { ok: false, result: { reason: `Already reopened once (now ${item.status})` }, cheap: true }
+    if (!reopened && !reopen(dir, issueKey, { hint })) return { ok: false, result: { reason: `Cannot reopen a ${item.status} item` }, cheap: true }
+    log('sonar', 'reopened', { issueKey, file: item.issue?.file, withTests: Boolean(task.payload.withTests), resumed: reopened })
+    await withDerive('sonar', runSonar)
+    const after = loadQueue(sonarFile).find(i => i.key === issueKey)
+    return { ok: true, result: { status: after?.status ?? 'missing', stage: after?.verification?.stage ?? null } }
+  }
+
+  // Returns true when the task was settled without a model call, so the tick's model slot is still free.
+  async function handleTask(task) {
+    claim(task)
+    try {
+      const handler = task.type === 'tests.request' ? testsRequest : task.type === 'sonar.retry' ? sonarRetry : null
+      const outcome = handler ? await handler(task) : { ok: false, result: { reason: `No handler for ${task.type}` }, cheap: true }
+      finish(task, outcome.ok, outcome.result)
+      return Boolean(outcome.cheap)
+    } catch (error) {
+      const reason = errorText(error)
+      log(task.to, 'error', { message: reason, kind: error?.kind ?? null, task: task.id })
+      if (task.attempts < MAX_TASK_ATTEMPTS) {
+        bus.release(task.id, { reason })
+        log('bus', 'released', { ...busData(task), reason, attempts: task.attempts })
+      } else {
+        finish(task, false, { reason: `Gave up after ${task.attempts} attempts: ${reason}` })
+      }
+      return false
+    }
+  }
+
+  function onSuite(sha, suite) {
+    if (suite.ok) {
+      if (state.interlock) liftInterlock(sha)
+      return
+    }
+    publishAll([{ type: 'interlock', key: 'interlock:' + sha, from: 'sentinel', to: 'supervisor', priority: 1, cause: `R4 suite failed on main ${sha.slice(0, 7)}`, payload: { sha, pass: suite.pass, fail: suite.fail } }])
+  }
+
+  function onMismatch(witness) {
+    if (!witness?.input) return
+    publishAll([{
+      type: 'regression', key: 'regression:' + JSON.stringify(witness.input), from: 'patrol', to: 'mutation', priority: 1,
+      cause: 'R5 patrol counterexample', payload: { input: witness.input, before: witness.before, after: witness.after }
+    }])
+  }
+
+  return { publishAll, drainImmediate, withDerive, handleTask, onSuite, onMismatch }
+}
 
 /** @param {string[]} argv @param {Partial<typeof defaultDeps>} [overrides] */
 export async function runShift(argv, overrides = {}) {
@@ -230,6 +485,7 @@ export async function runShift(argv, overrides = {}) {
   }
 
   configureRouter({ stateFile: join(dir, 'router.json'), onEvent: (event, data) => log('tirion', event, data) })
+  const bus = openBus(join(dir, 'bus.json'))
 
   if (prior) {
     const last = readRows(logFile).at(-1)
@@ -249,12 +505,13 @@ export async function runShift(argv, overrides = {}) {
     const sonar = loadQueue(join(dir, 'queue.json'))
     const tests = loadQueue(join(dir, 'tests-queue.json'))
     const router = routerStatus()
-    const input = { name: opts.name, project: opts.project, state, stats, sonar, tests, patrol: state.patrol, router }
+    const input = { name: opts.name, project: opts.project, state, stats, sonar, tests, patrol: state.patrol, router, bus: bus.tasks }
     writeAtomic(join(dir, 'morning-report.md'), renderMorningReport(input))
     writeAtomic(join(dir, 'morning-digest.txt'), renderDigest(input) + '\n')
     writeAtomic(join(dir, 'crew.json'), JSON.stringify({
       name: opts.name, started: state.started, deadline, ended: state.ended ?? null, cycle: state.cycle, mainSha: state.mainSha,
-      lane, patrol: state.patrol, stats, router, sonar: summarizeQueue(sonar), tests: summarizeQueue(tests), updated: Date.now()
+      lane, patrol: state.patrol, stats, router, sonar: summarizeQueue(sonar), tests: summarizeQueue(tests),
+      bus: { ...bus.stats(), recent: bus.recent(12) }, interlock: state.interlock ?? null, updated: Date.now()
     }, null, 2))
   }
 
@@ -279,9 +536,18 @@ export async function runShift(argv, overrides = {}) {
     listIssues: (proj, options) => deps.listProjectIssues(proj, { ...options, token: process.env.SONAR_TOKEN || '' }),
     repair: input => deps.ask(buildRepairPrompt(input), { role: 'repair' }),
     review: input => deps.ask(buildReviewPrompt(input), { role: 'review' }),
-    verify: input => verifyCandidate({ repoDir: sourceDir, modulesDir: join(repoDir, 'node_modules'), ...input })
+    verify: input => verifyCandidate({ repoDir: sourceDir, modulesDir: join(repoDir, 'node_modules'), ...input, runTests: extraTestsRunner(join(dir, 'extra-tests')) })
   })
   const testWorkers = { writeTests: input => deps.ask(buildTestPrompt(input), { role: 'tests' }) }
+  let baseDir = null
+  const runSonar = () => deps.runTriageCycle({ dir, repoDir, sourceDir: baseDir, project: opts.project, expectedSha: state.mainSha, maxIssues: 1, workers: sonarWorkers(baseDir), log })
+  const runMutation = (extra = {}) => deps.runTestGapCycle({ dir, baseDir, modulesDir: join(repoDir, 'node_modules'), workers: testWorkers, log, maxTargets: 1, coverage: undefined, ...extra })
+  const handoffs = busRuntime({
+    dir, bus, log, state, saveState: () => save(metaFile, state), reopen: deps.reopenItem, runSonar, runMutation,
+    pricingSource: () => readFileSync(join(repoDir, 'sample/pricing.js'), 'utf8')
+  })
+  for (const task of bus.reclaim()) log('bus', 'reclaimed', busData(task))
+  handoffs.drainImmediate()
 
   async function patrolLane() {
     const pdir = join(dir, 'patrol')
@@ -317,6 +583,7 @@ export async function runShift(argv, overrides = {}) {
     else if (state.patrol.batches === PATROL_BATCHES) state.patrol.state = 'passed'
     save(metaFile, state)
     log('patrol', result.ok ? 'batch' : 'mismatch', { index, ok: result.ok, checked: result.checked, witness: result.witness, total: state.patrol.checked })
+    if (!result.ok) handoffs.onMismatch(result.witness)
   }
 
   async function guarded(name, fn) {
@@ -329,12 +596,40 @@ export async function runShift(argv, overrides = {}) {
     }
   }
 
+  async function modelLanes() {
+    if (state.interlock) {
+      log('shift', 'handoff', { from: 'sonar+mutation', reason: `interlock: main ${String(state.interlock.sha).slice(0, 7)} fails its suite` })
+      return
+    }
+    handoffs.drainImmediate()
+    // One model call per tick: bus tasks first; ones settled without a model leave the slot to the next task or lane.
+    for (let task = bus.next(null, Date.now()); task && !stopping; task = bus.next(null, Date.now())) {
+      setLane(task.to)
+      const cheap = await handoffs.handleTask(task)
+      setLane('idle')
+      if (!cheap) return
+    }
+    const lanes = {
+      sonar: async () => (await handoffs.withDerive('sonar', runSonar))?.processed ?? 0,
+      mutation: async () => (await handoffs.withDerive('mutation', () => runMutation()))?.processed ?? 0
+    }
+    for (const name of laneOrder(state.cycle)) {
+      let processed = 0
+      await guarded(name, async () => {
+        setLane(name)
+        processed = await lanes[name]()
+      })
+      if (processed > 0 || stopping) break
+      log('shift', 'handoff', { from: name, reason: 'no work due' })
+    }
+  }
+
   while (Date.now() < deadline && !stopping) {
     const tickStart = Date.now()
     state.cycle++
     save(metaFile, state)
     log('shift', 'cycle', { index: state.cycle, remainingMin: Math.round((deadline - Date.now()) / 60000) })
-    let baseDir = null
+    baseDir = null
 
     await guarded('scout', async () => {
       setLane('scout')
@@ -348,30 +643,11 @@ export async function runShift(argv, overrides = {}) {
         setLane('sentinel')
         const suite = await deps.runSuite(baseDir)
         log('sentinel', suite.ok ? 'suite_passed' : 'suite_failed', { sha, ...suite })
+        handoffs.onSuite(sha, suite)
       }
     })
 
-    if (baseDir && !stopping) {
-      const lanes = {
-        sonar: async () => {
-          const result = await deps.runTriageCycle({ dir, repoDir, sourceDir: baseDir, project: opts.project, expectedSha: state.mainSha, maxIssues: 1, workers: sonarWorkers(baseDir), log })
-          return result?.processed ?? 0
-        },
-        mutation: async () => {
-          const result = await deps.runTestGapCycle({ dir, baseDir, modulesDir: join(repoDir, 'node_modules'), workers: testWorkers, log, maxTargets: 1, coverage: undefined })
-          return result?.processed ?? 0
-        }
-      }
-      for (const name of laneOrder(state.cycle)) {
-        let processed = 0
-        await guarded(name, async () => {
-          setLane(name)
-          processed = await lanes[name]()
-        })
-        if (processed > 0 || stopping) break
-        log('shift', 'handoff', { from: name, reason: 'no work due' })
-      }
-    }
+    if (baseDir && !stopping) await modelLanes()
 
     if (opts.patrol && !stopping) await guarded('patrol', patrolLane)
     try { writeOutputs() } catch (error) { log('report', 'error', { message: String(error.message).slice(0, 200) }) }

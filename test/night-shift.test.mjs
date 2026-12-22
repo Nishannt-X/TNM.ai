@@ -182,3 +182,228 @@ test('runShift drives every lane, survives errors, resumes and reports', async (
     rmSync(runsDir, { recursive: true, force: true })
   }
 })
+
+const shiftArgs = (name, hours) => [name, '--hours', String(hours), '--tick-ms', '1000', '--heartbeat-ms', '1000']
+const CANDIDATE = `export default function price(input) {
+  if (input.express) return 12 + input.weight * 2
+  if (input.subtotal >= (input.member ? 35 : 50)) return 0
+  return 5 + input.weight
+}
+`
+
+async function shiftFixture() {
+  const fs = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const { runShift } = await import('../src/night-shift.mjs')
+  const runsDir = fs.mkdtempSync(join(tmpdir(), 'tnm-bus-shift-'))
+  const read = (name, file) => JSON.parse(fs.readFileSync(join(runsDir, name, file), 'utf8'))
+  const rows = name => fs.readFileSync(join(runsDir, name, 'night-shift.jsonl'), 'utf8').trim().split('\n').map(l => JSON.parse(l))
+  return { fs, join, runShift, runsDir, read, rows }
+}
+
+test('runShift closes the loop: held fix → tests.request → mutation draft → suite.extend → sonar.retry → draft ready', async () => {
+  const { fs, join, runShift, runsDir, read, rows } = await shiftFixture()
+  const { reopenItem } = await import('../src/triage.mjs')
+  const seen = { prefer: [], hints: [], reopened: [], verify: [] }
+  const TEST_SOURCE = "import { test } from 'node:test'\ntest('guards proof', () => {})\n"
+  const deps = {
+    runsDir,
+    signals: false,
+    git: async args => args[0] === 'rev-parse' ? 'b'.repeat(40) : '',
+    snapshot: async () => runsDir,
+    runSuite: async () => ({ ok: true, pass: 3, fail: 0 }),
+    runTriageCycle: async ({ dir, workers }) => {
+      seen.verify.push(typeof workers.verify)
+      const file = join(dir, 'queue.json')
+      const queue = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : []
+      if (!queue.length) {
+        queue.push({ key: 'AX1', status: 'held', reopened: 0, attempts: 1, updatedAt: 'a', issue: { key: 'AX1', file: 'src/proof.mjs', line: 12, rule: 'javascript:S3776', severity: 'MAJOR' }, verification: { ok: true, stage: 'review', output: '' }, review: { verdict: 'request_changes', risk: 'medium', notes: 'Rounding changes for negative subtotals' } })
+      } else if (queue[0].status === 'deferred') {
+        seen.hints.push(queue[0].hint)
+        Object.assign(queue[0], { status: 'pending_approval', updatedAt: 'b', attempts: 2, review: { verdict: 'approve', risk: 'low', notes: 'ok' }, patchFile: 'drafts/AX1.patch' })
+      } else return { processed: 0 }
+      fs.writeFileSync(file, JSON.stringify(queue))
+      return { processed: 1 }
+    },
+    runTestGapCycle: async ({ dir, prefer = [], preferOnly = false }) => {
+      seen.prefer.push({ prefer, preferOnly })
+      if (!preferOnly) return { processed: 0 }
+      fs.writeFileSync(join(dir, 'tests-queue.json'), JSON.stringify([{ key: 'tests:src/proof.mjs:0123456789ab', kind: 'tests', file: prefer[0], testFile: 'proof.night.test.mjs', status: 'pending_approval', updatedAt: 'c', verification: { ok: true, stage: 'mutation', killed: 9, total: 12 }, testSource: TEST_SOURCE, patchFile: 'drafts/p.patch' }]))
+      return { processed: 1 }
+    },
+    reopenItem: (dir, key, options) => { seen.reopened.push({ key, hint: options.hint }); return reopenItem(dir, key, options) },
+    runCrew: async () => ({ ok: true, candidate: CANDIDATE, checked: 128 }),
+    auditBatch: async () => ({ ok: true, checked: 8400, witness: null })
+  }
+  fs.mkdirSync(join(runsDir, 'loop'), { recursive: true })
+  // A low-priority R2 request for a file the Mutation Hunter must not touch: settled without a model call.
+  fs.writeFileSync(join(runsDir, 'loop', 'bus.json'), JSON.stringify({ version: 1, tasks: [{ id: 't1', type: 'tests.request', key: 'file:src/console.mjs', from: 'sonar', to: 'mutation', payload: { file: 'src/console.mjs', reason: 'harden the fixed area' }, priority: 3, cause: 'R2 seed', status: 'open', attempts: 0, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), result: null }] }))
+  try {
+    await runShift(shiftArgs('loop', 0.0012), deps)
+    const tasks = read('loop', 'bus.json').tasks
+    const byType = type => tasks.filter(t => t.type === type)
+    const request = tasks.find(t => t.key === 'sonar:AX1')
+    assert.equal(request.status, 'done')
+    assert.deepEqual(request.result, { testFile: 'proof.night.test.mjs', killed: 9, total: 12, itemKey: 'tests:src/proof.mjs:0123456789ab' })
+    assert.deepEqual(seen.prefer[0], { prefer: ['src/proof.mjs'], preferOnly: true })
+    assert.equal(byType('suite.extend')[0].status, 'done')
+    assert.equal(fs.readFileSync(join(runsDir, 'loop', 'extra-tests', 'proof.night.test.mjs'), 'utf8'), TEST_SOURCE)
+    const retry = byType('sonar.retry')[0]
+    assert.equal(retry.status, 'done')
+    assert.deepEqual(retry.result, { status: 'pending_approval', stage: 'review' })
+    assert.equal(seen.reopened.length, 1)
+    assert.match(seen.reopened[0].hint, /Rounding changes for negative subtotals/)
+    assert.match(seen.hints[0], /New mutation-verified tests now guard src\/proof\.mjs: proof\.night\.test\.mjs \(killed 9\/12 mutants\)/)
+    const sonar = read('loop', 'queue.json')
+    assert.equal(sonar[0].reopened, 1)
+    assert.equal(sonar[0].status, 'pending_approval')
+    const seeded = tasks.find(t => t.id === 't1')
+    assert.equal(seeded.status, 'failed')
+    assert.match(seeded.result.reason, /not a testable target/)
+    assert.ok(seen.verify.every(kind => kind === 'function'))
+
+    const events = rows('loop').filter(r => r.role === 'bus').map(r => r.event)
+    for (const event of ['published', 'claimed', 'completed', 'failed']) assert.ok(events.includes(event), event)
+    const published = rows('loop').find(r => r.role === 'bus' && r.event === 'published')
+    assert.deepEqual(Object.keys(published.data).sort(), ['cause', 'from', 'id', 'key', 'to', 'type'])
+    const crew = read('loop', 'crew.json')
+    assert.equal(crew.bus.done, 3)
+    assert.equal(crew.bus.failed, 1)
+    assert.equal(crew.bus.byType['tests.request'], 2)
+    assert.ok(crew.bus.recent.length >= 4)
+    assert.equal(crew.interlock, null)
+    assert.equal(crew.stats.handoffs.published, 3)
+    const md = fs.readFileSync(join(runsDir, 'loop', 'morning-report.md'), 'utf8')
+    assert.match(md, /## Handoffs/)
+    assert.match(md, /Reviewer rejected fix for src\/proof\.mjs:12 → Mutation Hunter wrote tests \(killed 9\/12\) → Sonar Fixer retried with stronger suite → draft ready/)
+    assert.match(md, /after a bus retry/)
+    assert.match(md, /Handoff tests\.request `file:src\/console\.mjs` failed/)
+    assert.match(md, /1\*\* loop\(s\) closed/)
+    assert.match(fs.readFileSync(join(runsDir, 'loop', 'morning-digest.txt'), 'utf8'), /🤝 3 handoffs between agents \(1 failed\)/)
+  } finally {
+    fs.rmSync(runsDir, { recursive: true, force: true })
+  }
+})
+
+test('runShift interlocks model lanes while main is red, drafts a patrol regression test and re-runs reclaimed tasks', async () => {
+  const { fs, join, runShift, runsDir, read, rows } = await shiftFixture()
+  const calls = { triage: 0, tests: 0, fetch: 0 }
+  const witness = { input: { subtotal: 35, member: true, express: false, weight: 0 }, before: 0, after: 5 }
+  const deps = {
+    runsDir,
+    signals: false,
+    git: async args => {
+      if (args[0] === 'fetch') calls.fetch++
+      return args[0] === 'rev-parse' ? (calls.fetch <= 2 ? 'a' : 'c').repeat(40) : ''
+    },
+    snapshot: async () => runsDir,
+    runSuite: async () => ({ ok: calls.fetch > 2, pass: 3, fail: calls.fetch > 2 ? 0 : 1 }),
+    runTriageCycle: async () => { calls.triage++; return { processed: 0 } },
+    runTestGapCycle: async () => {
+      calls.tests++
+      if (calls.tests === 1) throw new Error('coverage run crashed')
+      return { processed: 0 }
+    },
+    runCrew: async () => ({ ok: true, candidate: CANDIDATE, checked: 128 }),
+    auditBatch: async () => ({ ok: false, checked: 1200, witness })
+  }
+  // A tests.request claimed by a shift that crashed: it must be re-run after boot.
+  fs.mkdirSync(join(runsDir, 'red'), { recursive: true })
+  const stamp = new Date().toISOString()
+  fs.writeFileSync(join(runsDir, 'red', 'bus.json'), JSON.stringify({ version: 1, tasks: [{ id: 't1', type: 'tests.request', key: 'sonar:ZZ', from: 'sonar', to: 'mutation', payload: { file: 'src/proof.mjs', line: 3, issueKey: 'ZZ', reason: 'fix broke tests', notes: 'not ok 1' }, priority: 1, cause: 'R1 seed', status: 'claimed', attempts: 1, createdAt: stamp, updatedAt: stamp, result: null },
+    { id: 't2', type: 'suite.extend', key: 'tests:gone', from: 'mutation', to: 'sonar', payload: { itemKey: 'tests:gone', file: 'src/gone.mjs', testFile: 'gone.night.test.mjs' }, priority: 1, cause: 'R3 seed', status: 'open', attempts: 0, createdAt: stamp, updatedAt: stamp, result: null },
+    { id: 't3', type: 'interlock', key: 'interlock:' + 'd'.repeat(40), from: 'sentinel', to: 'supervisor', payload: { sha: 'd'.repeat(40) }, priority: 1, cause: 'R4 seed', status: 'claimed', attempts: 1, createdAt: stamp, updatedAt: stamp, result: null }] }))
+  try {
+    await runShift(shiftArgs('red', 0.0015), deps)
+    const log = rows('red')
+    const events = log.map(r => `${r.role}:${r.event}`)
+    assert.ok(events.includes('bus:reclaimed'))
+    assert.ok(events.includes('bus:interlock_on'))
+    assert.ok(events.includes('bus:interlock_off'))
+    assert.ok(events.includes('bus:released'))
+    const firstOff = events.indexOf('bus:interlock_off')
+    assert.ok(log.slice(0, firstOff).some(r => r.event === 'handoff' && /interlock/.test(r.data.reason)))
+    assert.equal(log.slice(0, firstOff).filter(r => r.role === 'bus' && r.event === 'claimed' && ['tests.request', 'sonar.retry'].includes(r.data.type)).length, 0, 'no model task runs under the interlock')
+
+    const tasks = read('red', 'bus.json').tasks
+    assert.equal(tasks.find(t => t.id === 't2').status, 'failed')
+    assert.match(tasks.find(t => t.id === 't2').result.reason, /not found/)
+    assert.deepEqual(tasks.find(t => t.id === 't3').result, { supersededBy: 'a'.repeat(40) })
+    const lock = tasks.find(t => t.type === 'interlock' && t.id !== 't3')
+    assert.equal(lock.status, 'done')
+    assert.equal(lock.result.liftedBy, 'c'.repeat(40))
+    const request = tasks.find(t => t.id === 't1')
+    assert.equal(request.status, 'failed')
+    assert.equal(request.result.reason, 'Mutation Hunter produced no tests')
+    const retry = tasks.find(t => t.type === 'sonar.retry')
+    assert.equal(retry.priority, 2)
+    assert.equal(retry.status, 'failed')
+    assert.match(retry.result.reason, /not found/)
+
+    const regression = tasks.find(t => t.type === 'regression')
+    assert.equal(regression.status, 'done')
+    const testsQueue = read('red', 'tests-queue.json')
+    assert.equal(testsQueue[0].status, 'pending_approval')
+    assert.equal(testsQueue[0].testFile, 'pricing-regression.night.test.mjs')
+    assert.match(testsQueue[0].key, /^tests:sample\/pricing\.js:[0-9a-f]{12}$/)
+    assert.match(testsQueue[0].patch, /^diff --git a\/test\/pricing-regression\.night\.test\.mjs/)
+    const extra = fs.readFileSync(join(runsDir, 'red', 'extra-tests', 'pricing-regression.night.test.mjs'), 'utf8')
+    assert.equal(extra, testsQueue[0].testSource)
+    assert.match(extra, /assert\.equal\(price\(\{"subtotal":35,"member":true,"express":false,"weight":0\}\), 0\)/)
+    assert.ok(fs.existsSync(join(runsDir, 'red', testsQueue[0].patchFile)))
+    const md = fs.readFileSync(join(runsDir, 'red', 'morning-report.md'), 'utf8')
+    assert.match(md, /regression test for `sample\/pricing\.js`/)
+    assert.match(md, /suite failed on main aaaaaaa → Sonar Fixer and Mutation Hunter paused → lifted when ccccccc passed/)
+    assert.ok(calls.triage + calls.tests >= 2)
+  } finally {
+    fs.rmSync(runsDir, { recursive: true, force: true })
+  }
+})
+
+test('extra tests handed over the bus run inside the Sonar Fixer workspace', async () => {
+  const fs = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const { copyExtraTests, extraTestsRunner } = await import('../src/night-shift.mjs')
+  const root = fs.mkdtempSync(join(tmpdir(), 'tnm-extra-'))
+  const work = join(root, 'work')
+  const extra = join(root, 'extra')
+  try {
+    assert.deepEqual(copyExtraTests(join(root, 'missing'), join(work, 'test')), [])
+    fs.mkdirSync(join(work, 'test'), { recursive: true })
+    fs.mkdirSync(extra)
+    fs.writeFileSync(join(work, 'test', 'base.test.mjs'), "import { test } from 'node:test'\ntest('base', () => {})\n")
+    fs.writeFileSync(join(extra, 'guard.night.test.mjs'), "import { test } from 'node:test'\ntest('guard', () => {})\n")
+    fs.writeFileSync(join(extra, 'notes.txt'), 'ignored')
+    const pass = await extraTestsRunner(extra)(work)
+    assert.deepEqual(pass, { ok: true, stage: 'tests', output: 'All tests passed in isolated workspace (+1 handed-over test file(s))' })
+    assert.ok(fs.existsSync(join(work, 'test', 'guard.night.test.mjs')))
+    assert.ok(!fs.existsSync(join(work, 'test', 'notes.txt')))
+    fs.writeFileSync(join(extra, 'guard.night.test.mjs'), "import { test } from 'node:test'\nimport assert from 'node:assert'\ntest('guard', () => assert.equal(1, 2))\n")
+    const failed = await extraTestsRunner(extra)(work)
+    assert.equal(failed.ok, false)
+    assert.equal(failed.stage, 'tests')
+    assert.match(failed.output, /1 == 2/)
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('morning report shows an active interlock and handoff counts without a bus file', () => {
+  const stats = crewStats([
+    { at: at(0), role: 'bus', event: 'published', data: { type: 'interlock' } },
+    { at: at(1), role: 'bus', event: 'interlock_on', data: {} }
+  ])
+  assert.deepEqual(stats.handoffs, { published: 1, completed: 0, failed: 0, reclaimed: 0, interlocks: 1, byType: { interlock: 1 } })
+  const state = { started: Date.parse(at(0)), interlock: { sha: 'f'.repeat(40), since: Date.parse(at(0)) } }
+  const input = { name: 'n', project: 'p', state, stats, sonar: [], tests: [], patrol: null, router: { routes: [] } }
+  const md = renderMorningReport(input)
+  assert.match(md, /Interlock on\*\* since .*fffffff/)
+  assert.match(md, /\*\*1\*\* handoff\(s\) published \(interlock 1\)/)
+  assert.match(renderDigest(input), /interlock on: main is red/)
+  const quiet = renderMorningReport({ ...input, state: { started: 0 }, stats: crewStats([]) })
+  assert.match(quiet, /No agent handed work to another tonight/)
+  const fromBus = renderMorningReport({ ...input, state: { started: 0 }, stats: crewStats([]), bus: [{ type: 'suite.extend', status: 'open', payload: { file: 'src/a.mjs', testFile: 'a.night.test.mjs' } }] })
+  assert.match(fromBus, /\*\*1\*\* handoff\(s\) published \(suite\.extend 1\) · 0 completed · 0 failed · 1 open/)
+})

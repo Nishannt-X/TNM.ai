@@ -18,6 +18,22 @@ Built for the WeMakeDevs [Night Shift](https://www.wemakedevs.org/hackathons/nig
 
 The **Night Shift supervisor** (`src/night-shift.mjs`) runs every lane inside Omega workflows with sync checkpoints. It ticks every 5 minutes, logs a heartbeat every 60 seconds, alternates the model-heavy lanes to spread Tirion usage, and rewrites `morning-report.md`, `morning-digest.txt` and `crew.json` every minute.
 
+### Event bus and loops back
+
+The agents hand work to each other over a durable event bus (`src/bus.mjs`, persisted to `runs/<name>/bus.json` with atomic writes). The supervisor is still the scheduler: it owns pacing, the Tirion budget, checkpoints and crash recovery. Each tick, after Scout and Sentinel, it runs the open bus task with the highest priority (oldest first). If there is none, it runs the routine lanes. Only one model call happens per tick. A task with the same type and key is never published twice, a task claimed before a crash runs again after restart, and every `published` / `claimed` / `completed` / `failed` step is logged as a `bus` event.
+
+| Rule | Trigger | Handoff | What happens |
+|---|---|---|---|
+| R1 | Sonar fix held at `review` or `tests` (never reopened) | `tests.request` → Mutation Hunter, priority 1 | Tirion writes mutation-checked tests for that file. The reviewer notes or failing test output go with the request |
+| R2 | Sonar fix ready for approval | `tests.request` → Mutation Hunter, priority 3 | Adds tests around the area the fix touched |
+| R3 | Mutation tests ready | `suite.extend` (supervisor, no model call) | The accepted test goes into `runs/<name>/extra-tests/`. Every later Sonar verification copies it into the isolated workspace |
+| R3 | …and the request came from R1 | `sonar.retry` → Sonar Fixer, priority 1 | Reopens the held fix. The next repair prompt gets the reviewer notes plus *"New mutation-verified tests now guard …"* |
+| R3b | Mutation tests held, file not testable, or already attempted | `sonar.retry`, priority 2 | The fix still gets one more try, with the reviewer notes as feedback |
+| R4 | Sentinel `suite_failed` on `main` | `interlock` | Sonar Fixer and Mutation Hunter pause until a later commit passes. Patrol keeps running |
+| R5 | Patrol finds a price mismatch | `regression` (no model call) | Writes `test/pricing-regression.night.test.mjs`, which checks the **original** price for the mismatched basket. It is queued as a draft and added to `extra-tests` |
+
+A Sonar item can be reopened only once, so the loops always end. The morning report has a **Handoffs** section with counts by type and one line per loop, for example *"Reviewer rejected fix for src/x.mjs:12 → Mutation Hunter wrote tests (killed 9/12) → Sonar Fixer retried with stronger suite → draft ready"*. `crew.json` gains `bus: { open, done, failed, byType, recent }`.
+
 **Tirion router** (`src/worker.mjs`): every model request goes through Tirion in a tool-denied, ephemeral session, currently on Claude Sonnet 5.5. Failures are classified as quota, rate limit, timeout, empty or failed. Exhausted routes are parked until their reset time, and the park survives restarts. Affected items are **deferred with backoff, not dropped**. Our first overnight run failed exactly here: the ChatGPT allowance ran out and every issue was silently marked done. This router is the fix.
 
 ## Run the six-hour shift

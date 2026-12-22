@@ -483,11 +483,12 @@ class WorkflowFailure extends Error {
   }
 }
 
-async function runIssueWorkflow({ workDir, issue, source, workers, log }) {
+async function runIssueWorkflow({ workDir, issue, source, workers, log, hint = '' }) {
   const cpFile = join(workDir, 'omega.json')
   const job = {
     key: issue.key, rule: issue.rule, file: issue.file, line: issue.line,
-    sourceSha: createHash('sha256').update(source).digest('hex').slice(0, 16)
+    sourceSha: createHash('sha256').update(source).digest('hex').slice(0, 16),
+    ...(hint ? { hintSha: createHash('sha256').update(hint).digest('hex').slice(0, 16) } : {})
   }
   const found = readCheckpoint(workDir)
   if (found.state === 'invalid') {
@@ -567,7 +568,7 @@ async function runIssueWorkflow({ workDir, issue, source, workers, log }) {
     name: 'SonarQube Triage Repair',
     steps: [
       inputStep(),
-      addAgent('repair', 'Fix the reported SonarQube issue cleanly', () => workers.repair({ file: issue.file, source, issue, feedback: '' }), '{{input.key}}'),
+      addAgent('repair', 'Fix the reported SonarQube issue cleanly', () => workers.repair({ file: issue.file, source, issue, feedback: hint }), '{{input.key}}'),
       addVerify('challenge', 'repair'),
       addAgent('review', 'Adversarially review the verified candidate', async message => {
         const verdict = parseContent(message)
@@ -625,13 +626,14 @@ async function runIssueWorkflow({ workDir, issue, source, workers, log }) {
 
 // A deferred retry whose source snapshot or issue moved cannot resume its old checkpoint: start it fresh.
 async function runWithStaleReset({ workDir, issue, source, workers, existing, log }) {
+  const hint = existing?.hint ?? ''
   try {
-    return await runIssueWorkflow({ workDir, issue, source, workers, log })
+    return await runIssueWorkflow({ workDir, issue, source, workers, log, hint })
   } catch (error) {
     if (error?.code !== 'CHECKPOINT_MISMATCH' || existing?.status !== 'deferred') throw error
     resetCheckpoint(workDir)
     log('omega', 'checkpoint_reset', { issue, reason: 'Checkpoint belongs to a different issue revision' })
-    return runIssueWorkflow({ workDir, issue, source, workers, log })
+    return runIssueWorkflow({ workDir, issue, source, workers, log, hint })
   }
 }
 
@@ -641,8 +643,25 @@ function baseRecord(issue, existing, now) {
     issue,
     createdAt: existing?.createdAt ?? new Date(now).toISOString(),
     updatedAt: new Date(now).toISOString(),
-    rationale: `${issue.severity} ${issue.type} on ${issue.file}:${issue.line}`
+    rationale: `${issue.severity} ${issue.type} on ${issue.file}:${issue.line}`,
+    reopened: existing?.reopened ?? 0,
+    hint: existing?.hint ?? ''
   }
+}
+
+// Event-bus loop back: another agent (for example the Mutation Hunter) reopens a held fix with new context.
+export function reopenItem(dir, key, { hint = '', now = Date.now() } = {}) {
+  const queueFile = join(dir, 'queue.json')
+  const items = loadQueue(queueFile)
+  const item = items.find(i => i.key === key)
+  if (!item || !['held', 'deferred'].includes(item.status)) return null
+  Object.assign(item, {
+    status: 'deferred', retryAfter: new Date(now).toISOString(), updatedAt: new Date(now).toISOString(),
+    reopened: (item.reopened ?? 0) + 1, hint: clip(hint, 4000)
+  })
+  resetCheckpoint(join(dir, 'issues', key))
+  writeAtomic(queueFile, JSON.stringify(items, null, 2))
+  return item
 }
 
 function outcomeRecord({ issue, existing, outcome, source, dir, now }) {
