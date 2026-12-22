@@ -2,9 +2,9 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { renderCrewPage, renderMorningPage, robot, tickCrew, tickMorning } from '../src/ui/crew-view.js'
-import { renderNightMorning, renderNightPage, tickNight } from '../src/ui/night-view.js'
+import { renderNightContracts, renderNightMorning, renderNightPage, renderSleepContracts, tickNight } from '../src/ui/night-view.js'
 import { doc } from './fake-dom.mjs'
-import { PR, T0, emptyCrew, finishedCrew, iso, runningCrew, sha } from './night-fixtures.mjs'
+import { HOUR, PR, T0, emptyCrew, finishedCrew, iso, runningCrew, sha } from './night-fixtures.mjs'
 
 const NOW = T0 + 252 * 60000
 const texts = nodes => nodes.map(node => node.textContent)
@@ -36,32 +36,44 @@ test('night page for a running crew shows hero, strip, eight cards, accepted wor
   assert.deepEqual(texts([tiles[1].querySelector('.from'), tiles[1].querySelector('.arrow'), tiles[1].querySelector('.to')]), ['10', '→', '31'])
   assert.equal(tiles[5].querySelector('.to').textContent, 'Passed')
 
-  const cards = page.querySelectorAll('.nightCard')
-  assert.deepEqual(cards.map(c => c.attributes['data-agent']), ['scout', 'builder', 'hunter', 'fixer', 'sonar', 'mutation', 'reviewer', 'sentinel'])
-  assert.deepEqual(cards.map(c => c.className.split(' ')[1]), ['is-idle', 'is-idle', 'is-idle', 'is-working', 'is-idle', 'is-idle', 'is-idle', 'is-idle'])
-  assert.equal(cards[3].querySelector('.nightMetric').textContent, '1fix accepted')
-  assert.equal(cards[3].querySelector('.tally').textContent, 'accepted 1 · sent back 1')
-  assert.equal(cards[3].querySelector('.doing').textContent, 'Make 3 failing tests pass in refunds.mjs')
-  assert.equal(cards[0].querySelector('.doing'), null)
-  assert.equal(cards[3].querySelectorAll('rect').length > 10, true)
-  assert.match(page.querySelector('.nightBoard').textContent, /Fixer on shift/)
+  const nodes = page.querySelectorAll('[data-do=nightagent]')
+  assert.deepEqual(nodes.map(c => c.attributes['data-agent']), ['scout', 'builder', 'hunter', 'fixer', 'keeper', 'sonar', 'mutation', 'reviewer', 'sentinel'])
+  assert.deepEqual(nodes.map(c => c.className.split(' ')[2]), ['is-idle', 'is-idle', 'is-idle', 'is-working', 'is-idle', 'is-idle', 'is-idle', 'is-idle', 'is-idle'])
+  assert.equal(nodes.every(n => n.tagName === 'button' && n.attributes.type === 'button' && n.attributes['data-run'] === 'night2'), true)
+  const fixer = nodes[3]
+  assert.equal(fixer.querySelector('.nodeMetric').textContent, '1fix accepted')
+  assert.equal(fixer.querySelector('.nodeTally').textContent, 'accepted 1, sent back 1')
+  assert.equal(fixer.querySelector('.nodeDoing').textContent, 'Make 3 failing tests pass in refunds.mjs')
+  assert.equal(fixer.querySelector('.nodeState').textContent, 'Working now')
+  assert.equal(fixer.querySelector('.nodeName').textContent, 'Fixer')
+  assert.equal(fixer.className, 'flowNode tone-gold is-working is-lit')
+  assert.equal(fixer.attributes['aria-pressed'], 'false')
+  assert.equal(nodes[0].querySelector('.nodeDoing'), null)
+  assert.equal(fixer.querySelectorAll('rect').length > 10, true)
+  assert.match(page.querySelector('.nightFlow').textContent, /Fixer on shift/)
+  assert.equal(page.querySelector('h2').textContent, 'The night manager')
 
-  const items = page.querySelectorAll('.nightItem')
-  assert.deepEqual(items.map(i => i.attributes['data-job']), ['J006', 'J005', 'J004', 'J003', 'J002', 'J001'])
-  assert.equal(items[0].className, 'nightItem tone-gold')
-  assert.equal(items[0].querySelector('.chip').textContent, 'Fixer')
-  assert.equal(items[0].querySelector('.itemTitle').textContent, 'Fix refund rounding')
-  assert.equal(items[0].querySelector('.itemSummary').textContent, 'Rounds half cents up.')
-  assert.equal(items[0].querySelector('.itemProof').textContent, 'Proof: Hunter tests pass')
-  const commit = items[0].querySelector('.commit')
+  const items = page.querySelectorAll('.nightAccepted .nightItem')
+  assert.deepEqual(items.map(i => i.attributes['data-job']), ['J013', 'J006', 'J005', 'J004', 'J003', 'J002', 'J001'])
+  // the Contract Keeper's rule has a badge instead of a commit, and so does a proved bug
+  assert.equal(items[0].className, 'nightItem tone-orchid')
+  assert.deepEqual([items[0].querySelector('.itemFoot .tag').textContent, items[0].querySelector('.commit')], ['Rule drafted', null])
+  assert.deepEqual([items[4].querySelector('.itemFoot .tag').textContent, items[4].querySelector('.commit')], ['Bug proved', null])
+  assert.equal(items[1].className, 'nightItem tone-gold')
+  assert.equal(items[1].querySelector('.chip').textContent, 'Fixer')
+  assert.equal(items[1].querySelector('.itemTitle').textContent, 'Fix refund rounding')
+  assert.equal(items[1].querySelector('.itemSummary').textContent, 'Rounds half cents up.')
+  assert.equal(items[1].querySelector('.itemProof').textContent, 'Proof: Hunter tests pass')
+  const commit = items[1].querySelector('.commit')
   assert.deepEqual([commit.tagName, commit.textContent, commit.attributes.href], ['a', '6666666', PR + '/commits/' + sha('6')])
-  assert.equal(items[1].querySelector('.commit'), null)
-  assert.equal(items[1].querySelector('.itemSummary'), null)
-  assert.equal(items[2].querySelector('.commit').attributes.href, PR + '/commits/abcdef1')
-  assert.equal(items[4].querySelector('.itemTitle').textContent, '<b>Loyalty points</b>')
-  const button = items[0].querySelector('button')
+  assert.equal(items[2].querySelector('.commit'), null)
+  assert.equal(items[2].querySelector('.itemSummary'), null)
+  assert.equal(items[3].querySelector('.commit').attributes.href, PR + '/commits/abcdef1')
+  assert.equal(items[5].querySelector('.itemTitle').textContent, '<b>Loyalty points</b>')
+  const button = items[1].querySelector('button')
   assert.deepEqual([button.textContent, button.attributes['data-do'], button.attributes['data-run'], button.attributes['data-job'], button.attributes['data-title']],
     ['View change', 'nightpatch', 'night2', 'J006', 'Fix refund rounding'])
+  assert.equal(page.querySelector('.nightAccepted .tag').textContent, '5 changes and 2 other results')
   assert.equal(page.querySelector('.moreItems'), null)
 
   const bugs = page.querySelectorAll('.bugRow')
@@ -91,15 +103,15 @@ test('night page never builds HTML from run data', () => {
   const page = renderNightPage(doc, { crews: [crew], crew, now: NOW })
   const all = [...page.walk()]
   assert.equal(all.some(node => node.tagName === 'script' || node.tagName === 'img'), false)
-  assert.equal(all.filter(node => node.tagName === 'b').every(node => node.textContent === 'Proof: ' || node.attributes.id === 'nightPulseLabel'), true)
+  assert.equal(all.filter(node => node.tagName === 'b').every(node => ['Proof: ', 'Why: '].includes(node.textContent) || node.attributes.id === 'nightPulseLabel'), true)
   assert.equal(page.querySelectorAll('.itemTitle').some(node => node.textContent === '<b>Loyalty points</b>'), true)
 })
 
 test('night page offers earlier changes and keeps a short sent back list open', () => {
   const crew = runningCrew()
   const many = Array.from({ length: 11 }, (_, i) => ({ ...crew.jobs[0], id: 'M' + i, title: 'Many ' + i, endedAt: T0 + i * 1000 }))
-  const page = renderNightPage(doc, { crews: [crew], crew: { ...crew, jobs: [...many, ...crew.jobs.slice(6, 8)] }, now: NOW })
-  assert.equal(page.querySelectorAll('.nightItem').length, 11)
+  const page = renderNightPage(doc, { crews: [crew], crew: { ...crew, jobs: [...many, ...crew.jobs.slice(7, 9)] }, now: NOW })
+  assert.equal(page.querySelectorAll('.nightAccepted .nightItem').length, 11)
   const more = page.querySelector('.moreItems')
   assert.equal(more.querySelector('summary').textContent, 'Show 3 earlier changes')
   assert.equal(more.querySelectorAll('.nightItem').length, 3)
@@ -108,17 +120,23 @@ test('night page offers earlier changes and keeps a short sent back list open', 
   assert.equal(page.querySelector('.nightAccepted .tag').textContent, '11 changes')
 })
 
-test('night page for a finished crew has no working card and the picker keeps Past runs', () => {
+test('night page for a finished crew has no working card and shows the older shift banner instead of a picker', () => {
   const done = finishedCrew()
   const running = runningCrew()
   const page = renderNightPage(doc, { crews: [running, done], crew: done, now: NOW })
-  assert.equal(page.querySelector('.crewPicker').querySelector('summary').textContent, 'Past runs (1)')
+  assert.equal(page.querySelector('.crewPicker'), null)
+  assert.equal(page.querySelector('.pastRuns'), null)
+  assert.equal(page.childNodes[0].className, 'olderBanner')
+  assert.equal(page.querySelector('.olderBanner span').textContent, 'You are viewing an older shift')
+  assert.deepEqual([page.querySelector('.olderBanner a').textContent, page.querySelector('.olderBanner a').attributes.href], ['Back to the latest', '#crew'])
+  assert.equal(renderNightPage(doc, { crews: [running, done], crew: running, now: NOW }).querySelector('.olderBanner'), null)
   assert.equal(page.querySelectorAll('.is-working').length, 0)
+  assert.equal(page.querySelectorAll('.is-lit').length, 0)
   assert.equal(page.querySelector('#nightPulse').className, 'pulse done')
   assert.equal(page.querySelector('#nightLeft').textContent, 'Shift complete')
   assert.equal(page.querySelector('#nightNow').textContent, 'The shift is complete. 2 changes accepted, 1 sent back.')
-  assert.match(page.querySelector('.nightBoard').textContent, /Shift ended/)
-  assert.equal(page.querySelectorAll('.nightItem').length, 2)
+  assert.match(page.querySelector('.nightFlow').textContent, /Shift ended/)
+  assert.equal(page.querySelectorAll('.nightAccepted .nightItem').length, 2)
   assert.equal(page.querySelectorAll('.sentRow').length, 1)
   assert.equal(page.querySelectorAll('.bugRow').length, 2)
 })
@@ -126,7 +144,7 @@ test('night page for a finished crew has no working card and the picker keeps Pa
 test('night page for an empty new crew is calm and never shows NaN', () => {
   const crew = emptyCrew()
   const page = renderNightPage(doc, { crews: [crew], crew, now: T0 + 60000 })
-  assert.equal(page.querySelectorAll('.nightCard').length, 8)
+  assert.equal(page.querySelectorAll('[data-do=nightagent]').length, 9)
   assert.equal(page.querySelectorAll('.is-working').length, 0)
   assert.deepEqual(texts(page.querySelectorAll('.bn .to')), Array(6).fill('–'))
   assert.equal(page.querySelectorAll('.bn').filter(node => node.className.endsWith('unknown')).length, 6)
@@ -184,11 +202,12 @@ test('morning report for a finished crew', () => {
 
 test('morning report for a running crew and for one without a draft PR', () => {
   const crew = runningCrew()
-  const page = renderNightMorning(doc, { crews: [crew, finishedCrew()], crew, now: NOW })
+  const page = renderNightMorning(doc, { crew, now: NOW })
   assert.equal(page.querySelector('#nightStatus').className, 'tag amber')
   assert.equal(page.querySelector('#nightStatusLabel').textContent, 'Running · 1:48:00 left')
-  assert.equal(page.querySelector('.crewPicker').querySelector('summary').textContent, 'Past runs (1)')
-  assert.deepEqual(page.querySelectorAll('.deliverGroup h3').map(h => h.textContent), ['Builder', 'Bug Hunter', 'Fixer', 'Sonar Fixer', 'Mutation Hunter'])
+  assert.equal(page.querySelector('.crewPicker'), null)
+  assert.equal(page.querySelector('.pastRuns'), null)
+  assert.deepEqual(page.querySelectorAll('.deliverGroup h3').map(h => h.textContent), ['Builder', 'Bug Hunter', 'Fixer', 'Contract Keeper', 'Sonar Fixer', 'Mutation Hunter'])
   assert.equal(page.querySelectorAll('.problem').length, 6)
   assert.equal(page.querySelectorAll('.problem').filter(node => node.className.endsWith('amber')).length, 2)
 
@@ -244,7 +263,7 @@ test('crew-view delegates version 2 crews and keeps version 1 untouched', () => 
   const night = runningCrew()
   const page = renderCrewPage(doc, { crews: [night], now: NOW })
   assert.equal(page.className, 'crewPage nightPage')
-  assert.equal(page.querySelectorAll('.nightCard').length, 8)
+  assert.equal(page.querySelectorAll('[data-do=nightagent]').length, 9)
   const morning = renderMorningPage(doc, { crews: [night, finishedCrew()], id: 'done2', now: NOW })
   assert.equal(morning.className, 'morningPage nightMorning')
   assert.equal(morning.attributes['data-crew'], 'done2')
@@ -258,12 +277,12 @@ test('crew-view delegates version 2 crews and keeps version 1 untouched', () => 
   assert.equal(renderCrewPage(doc, { crews: [] }).querySelector('h2').textContent, 'No night shift yet')
 })
 
-test('the four new agents have their own pixel silhouettes', () => {
-  const shapes = ['scout', 'builder', 'hunter', 'fixer', 'sonar', 'mutation', 'reviewer', 'sentinel'].map(id => {
+test('the nine night agents have their own pixel silhouettes', () => {
+  const shapes = ['scout', 'builder', 'hunter', 'fixer', 'keeper', 'sonar', 'mutation', 'reviewer', 'sentinel'].map(id => {
     const svg = robot(doc, id)
     return svg.querySelectorAll('rect').map(r => r.attributes.x + ',' + r.attributes.y).join(';')
   })
-  assert.equal(new Set(shapes).size, 8)
+  assert.equal(new Set(shapes).size, 9)
   assert.ok(shapes.every(shape => shape.length > 40))
 })
 
@@ -281,4 +300,238 @@ test('stylesheet keeps text at 12px or more, covers both themes and honours redu
 
 test('no em dashes in the new modules', () => {
   for (const file of ['night-format.js', 'night-view.js']) assert.equal(readFileSync(new URL('../src/ui/' + file, import.meta.url), 'utf8').includes('\u2014'), false)
+})
+
+// ---------- Workflow, results, chart and rules ----------
+
+const edges = page => page.querySelectorAll('g').map(g => [g.attributes['data-edge'], g.attributes.class])
+const buttonsOf = node => node.querySelectorAll('button').map(b => b.textContent)
+
+test('the workflow shows all nine agents, the night branch and every line with its label', () => {
+  const crew = runningCrew()
+  const page = renderNightPage(doc, { crews: [crew], crew, now: NOW })
+  const flow = page.querySelector('.nightFlow')
+  assert.equal(flow.querySelector('h2').textContent, 'How the work moves')
+  const cells = flow.querySelector('.flowStage').childNodes.map(cell => cell.attributes['data-cell'])
+  assert.deepEqual(cells, ['scout', 'makers', 'reviewer', 'sentinel', 'branch'])
+  assert.deepEqual(flow.querySelector('.flowMakers').childNodes.map(cell => cell.attributes['data-cell']), ['builder', 'hunter', 'fixer', 'keeper', 'sonar', 'mutation'])
+  assert.equal(flow.querySelector('.groupLabel').textContent, 'Makers')
+  // every node: icon, name, live status, one big number with its unit, and the tally
+  for (const node of flow.querySelectorAll('[data-do=nightagent]')) {
+    assert.ok(node.querySelectorAll('rect').length > 10, node.attributes['data-agent'])
+    assert.ok(node.querySelector('.nodeName').textContent)
+    assert.match(node.querySelector('.nodeState').textContent, /^(Working now|Idle)$/)
+    assert.ok(node.querySelector('.big').textContent)
+    assert.match(node.querySelector('.nodeTally').textContent, /^accepted \d+, sent back \d+$/)
+  }
+  assert.equal(flow.querySelector('[data-agent=keeper] .nodeName').textContent, 'Contract Keeper')
+  const end = flow.querySelector('[data-node=branch]')
+  assert.deepEqual([end.querySelector('.nodeName').textContent, end.querySelector('.big').textContent, end.querySelector('.unit').textContent], ['Night branch', '5', 'accepted changes'])
+  const pr = end.querySelector('a')
+  assert.deepEqual([pr.textContent, pr.attributes.href, pr.attributes.rel], ['Draft PR #7', PR, 'noopener noreferrer'])
+  assert.equal(end.querySelector('.nodeState').textContent, 'night/corner-shop')
+  // lines: SVG, hidden from assistive technology, with the four return labels
+  const svg = flow.querySelector('svg.flowLines') ?? flow.querySelectorAll('svg').find(node => node.attributes.class === 'flowLines')
+  assert.equal(svg.attributes['aria-hidden'], 'true')
+  assert.equal(svg.attributes.viewBox, '0 0 1000 604')
+  assert.deepEqual(edges(flow), [
+    ['scout-makers', 'link forward'], ['makers-reviewer', 'link forward'], ['reviewer-sentinel', 'link forward'], ['sentinel-branch', 'link forward'],
+    ['hunter-fixer', 'link return'], ['fixer-keeper', 'link return'], ['sentinel-scout', 'link return'], ['reviewer-makers', 'link return is-active']
+  ])
+  assert.deepEqual(flow.querySelectorAll('.linkLabel').map(l => l.textContent), ['failing test', 'new rule', 'new scan', 'sent back'])
+  assert.equal(flow.querySelector('.linkLabel').attributes.style, 'left:35.5%;top:216px')
+  assert.equal(flow.querySelectorAll('path').filter(p => p.attributes['vector-effect'] === 'non-scaling-stroke').length >= 8, true)
+  assert.deepEqual(flow.querySelectorAll('.flowReturns li').map(li => li.textContent), [
+    'Bug Hunter to Fixer: failing test', 'Fixer to Contract Keeper: new rule', 'Sentinel to Scout: new scan', 'Reviewer to the makers: sent back'
+  ])
+})
+
+test('the path in use is highlighted and follows the current step', () => {
+  const crew = runningCrew()
+  const lit = step => {
+    const page = renderNightPage(doc, { crews: [crew], crew: { ...crew, current: { ...crew.current, step } }, now: NOW })
+    return page.querySelectorAll('g').filter(g => g.attributes.class.includes('is-active')).map(g => g.attributes['data-edge'])
+  }
+  assert.deepEqual(lit('work1'), ['scout-makers', 'hunter-fixer'])
+  assert.deepEqual(lit('work2'), ['reviewer-makers'])
+  assert.deepEqual(lit('review1'), ['makers-reviewer'])
+  assert.deepEqual(lit('check1'), ['reviewer-sentinel'])
+  const page = renderNightPage(doc, { crews: [crew], crew: { ...crew, current: { ...crew.current, step: 'work2' } }, now: NOW })
+  assert.deepEqual(page.querySelectorAll('.linkLabel').filter(label => label.className.includes('is-active')).map(label => label.textContent), ['sent back'])
+  assert.deepEqual(page.querySelectorAll('.flowReturns li').filter(li => li.className === 'is-active').map(li => li.textContent), ['Reviewer to the makers: sent back'])
+  const done = renderNightPage(doc, { crews: [finishedCrew()], crew: finishedCrew(), now: NOW })
+  assert.equal(done.querySelectorAll('g').filter(g => g.attributes.class.includes('is-active')).length, 0)
+  const empty = renderNightPage(doc, { crew: emptyCrew(), now: T0 + 60000 })
+  assert.equal(empty.querySelector('[data-node=branch] .big').textContent, '0')
+  assert.equal(empty.querySelector('[data-node=branch] .nodePr').textContent, 'No draft PR yet')
+  assert.equal(empty.querySelector('[data-node=branch] a'), null)
+})
+
+test('the selected agent shows its results below the workflow', () => {
+  const crew = runningCrew()
+  const none = renderNightPage(doc, { crews: [crew], crew, now: NOW })
+  assert.match(none.querySelector('#nightResults').textContent, /Select an agent in the workflow/)
+  assert.equal(none.querySelector('#nightResults').attributes['data-agent'], undefined)
+  assert.equal(none.querySelectorAll('[aria-pressed=true]').length, 0)
+  for (const bad of ['nobody', '__proto__', 7]) assert.match(renderNightPage(doc, { crews: [crew], crew, now: NOW, selected: bad }).querySelector('#nightResults').textContent, /Select an agent/)
+
+  const page = renderNightPage(doc, { crews: [crew], crew, now: NOW, selected: 'builder' })
+  const results = page.querySelector('#nightResults')
+  assert.deepEqual([results.attributes['data-agent'], results.attributes['aria-live']], ['builder', 'polite'])
+  assert.equal(results.querySelector('h2').textContent, 'Builder tonight')
+  assert.equal(results.querySelector('.tag').textContent, '2 accepted, 0 clean, 1 held')
+  const picked = page.querySelectorAll('[aria-pressed=true]')
+  assert.deepEqual(picked.map(node => node.attributes['data-agent']), ['builder'])
+  assert.equal(picked[0].className.includes('is-selected'), true)
+  const rows = results.querySelectorAll('.resultRow')
+  assert.deepEqual(rows.map(row => row.attributes['data-job']), ['J007', 'J002', 'J001'])
+  const held = rows[0]
+  assert.deepEqual([held.querySelector('.tag').textContent, held.querySelector('.itemSummary').textContent, held.querySelector('.itemProof').textContent], ['Held', 'Tests failed on round 3', 'Proof: No proof was recorded.'])
+  assert.equal(held.querySelector('button'), null)
+  const accepted = rows[2]
+  assert.equal(accepted.querySelector('.took').textContent, 'Time taken 10m')
+  assert.equal(accepted.querySelector('.itemSummary').textContent, 'Customers can ask for a refund.')
+  assert.equal(accepted.querySelector('.itemProof').textContent, 'Proof: 9 of 12 mutants killed')
+  assert.equal(accepted.querySelector('.commit').textContent, '1111111')
+  const view = accepted.querySelector('button')
+  assert.deepEqual([view.textContent, view.attributes['data-do'], view.attributes['data-run'], view.attributes['data-job']], ['View change', 'nightpatch', 'night2', 'J001'])
+
+  const keeper = renderNightPage(doc, { crews: [crew], crew, now: NOW, selected: 'keeper' }).querySelector('#nightResults')
+  assert.deepEqual([keeper.querySelector('.itemFoot .tag').textContent, keeper.querySelector('.commit')], ['Rule drafted', null])
+  const hunter = renderNightPage(doc, { crews: [crew], crew, now: NOW, selected: 'hunter' }).querySelector('#nightResults')
+  assert.deepEqual(hunter.querySelectorAll('.resultRow .tag').map(tag => tag.textContent), ['Clean', 'Accepted', 'Bug proved'])
+  const quiet = renderNightPage(doc, { crew: emptyCrew(), now: T0 + 60000, selected: 'fixer' }).querySelector('#nightResults')
+  assert.equal(quiet.querySelector('.empty').textContent, 'Fixer has no results yet tonight.')
+  assert.equal(quiet.querySelector('.tag').textContent, '0 accepted, 0 clean, 0 held')
+})
+
+test('results through the night draw dots, a line, axis labels and a caption without HTML parsing', () => {
+  const crew = runningCrew()
+  const panel = renderNightPage(doc, { crews: [crew], crew, now: NOW }).querySelector('.nightChart')
+  assert.equal(panel.querySelector('h2').textContent, 'Results through the night')
+  assert.equal(panel.querySelector('.panelHead .tag').textContent, '5 accepted changes')
+  const svg = panel.querySelectorAll('svg').find(node => node.attributes.class === 'chartSvg')
+  assert.deepEqual([svg.attributes.role, svg.attributes['aria-label']], ['img', 'Results through the night. 5 accepted changes from 12 jobs in 4h 12m'])
+  const dots = panel.querySelectorAll('circle')
+  assert.equal(dots.length, 12)
+  assert.equal(dots.filter(dot => dot.attributes.class.includes('is-held')).length, 4)
+  const first = dots[0]
+  assert.deepEqual([first.attributes.tabindex, first.attributes['data-job'], first.attributes['aria-label'], first.querySelector('title').textContent],
+    ['0', 'J001', 'Builder, Refund requests, accepted after 10m', 'Builder, Refund requests, accepted after 10m'])
+  assert.equal(first.attributes.class, 'chartDot tone-blue')
+  assert.match(first.attributes.cx, /^\d+(\.\d)?%$/)
+  assert.equal(panel.querySelectorAll('polyline').length, 1)
+  assert.equal(panel.querySelector('polyline').attributes['vector-effect'], 'non-scaling-stroke')
+  assert.deepEqual(panel.querySelectorAll('.chartAxisLabels span').map(span => span.textContent), ['Start', '1h', '2h', '3h', '4h'])
+  assert.match(panel.querySelector('#nightChartCaption').textContent, /^Hover or focus a dot to see which job it is\. 5 accepted changes/)
+  assert.equal(panel.querySelector('#nightChartCaption').attributes['aria-live'], 'polite')
+  assert.deepEqual(panel.querySelectorAll('.chartLegend li').map(li => li.textContent).slice(-2), ['Sent back', 'Accepted changes so far'])
+  assert.equal(panel.querySelectorAll('.chartLegend li').length, 8)
+})
+
+test('the chart looks right for no jobs, one job and sixty jobs', () => {
+  const none = renderNightPage(doc, { crew: emptyCrew(), now: T0 + 60000 }).querySelector('.nightChart')
+  assert.equal(none.querySelectorAll('circle').length, 0)
+  assert.equal(none.querySelector('.panelHead .tag').textContent, '0 accepted changes')
+  assert.equal(none.querySelector('#nightChartCaption').textContent, 'No results yet. Each job appears here when it finishes.')
+  assert.equal(none.querySelectorAll('polyline').length, 1)
+  assert.equal(none.querySelectorAll('.chartLegend li').length, 2)
+  const one = renderNightPage(doc, { crew: emptyCrew({ jobs: [{ id: 'A', agent: 'builder', title: 'Only job', status: 'accepted', startedAt: T0, endedAt: T0 + 600000 }] }), now: T0 + 900000 }).querySelector('.nightChart')
+  assert.equal(one.querySelectorAll('circle').length, 1)
+  assert.equal(one.querySelector('.panelHead .tag').textContent, '1 accepted change')
+  const jobs = Array.from({ length: 60 }, (_, i) => ({ id: 'M' + i, agent: 'fixer', title: 'Job ' + i, status: i % 4 === 3 ? 'held' : 'accepted', startedAt: T0 + i * 300000, endedAt: T0 + i * 300000 + 200000 }))
+  const sixty = renderNightPage(doc, { crew: emptyCrew({ jobs }), now: T0 + 6 * HOUR }).querySelector('.nightChart')
+  assert.equal(sixty.querySelectorAll('circle').length, 60)
+  assert.equal(sixty.querySelectorAll('circle').filter(dot => dot.attributes.class.includes('is-held')).length, 15)
+  assert.equal(sixty.textContent.includes('NaN'), false)
+})
+
+test('rules waiting for you and rules you approved, near the top of both pages', () => {
+  const crew = runningCrew()
+  const page = renderNightPage(doc, { crews: [crew], crew, now: NOW })
+  assert.deepEqual(page.childNodes.slice(0, 4).map(node => node.className.split(' ')[0]), ['hero', 'panel', 'panel', 'nightStrip'])
+  const waiting = page.querySelector('.nightWaiting')
+  assert.equal(waiting.querySelector('h2').textContent, 'Rules waiting for you')
+  assert.equal(waiting.querySelector('.ruleNote').textContent, 'Approve once, and every later change must pass its test, tonight and on later nights.')
+  const rule = waiting.querySelector('.ruleItem')
+  assert.equal(rule.attributes['data-contract'], 'C1')
+  assert.equal(rule.querySelector('.itemTitle').textContent, 'Refunds round once')
+  assert.equal(rule.querySelector('.ruleText').textContent, 'Every refund is rounded once, at the end.')
+  assert.equal(rule.querySelector('.ruleWhy').textContent, 'Why: Refunds were a cent short.')
+  assert.equal(rule.querySelector('.ruleProof').textContent, 'Proof: Fails on the old code, passes on the fixed code.')
+  assert.deepEqual(buttonsOf(rule), ['View test', 'Approve rule', 'Reject'])
+  const [view, approve, reject] = rule.querySelectorAll('button')
+  assert.deepEqual([view.attributes['data-do'], view.attributes['data-run'], view.attributes['data-job']], ['nightpatch', 'night2', 'J013'])
+  assert.deepEqual([approve.attributes['data-do'], approve.attributes['data-id'], approve.attributes['data-status'], approve.className], ['nightcontract', 'C1', 'approved', 'primary'])
+  assert.deepEqual([reject.attributes['data-id'], reject.attributes['data-status']], ['C1', 'rejected'])
+  const approved = page.querySelector('.nightApproved')
+  assert.equal(approved.querySelector('h2').textContent, 'Rules you approved')
+  assert.deepEqual(approved.querySelectorAll('.ruleItem').map(item => item.querySelector('.tag').textContent), ['Enforced since 7777777', 'Joins at the next cycle', 'night2: its module is not on the branch'])
+  assert.equal(approved.querySelector('button')?.textContent === 'View test', true)
+  assert.equal(approved.querySelectorAll('[data-do=nightcontract]').length, 0)
+
+  const morning = renderNightMorning(doc, { crews: [crew], crew, now: NOW })
+  assert.deepEqual(morning.childNodes.slice(0, 4).map(node => node.className.split(' ')[0]), ['panel', 'panel', 'panel', 'nightStrip'])
+  assert.equal(morning.querySelector('.nightWaiting h2').textContent, 'Rules waiting for you')
+  assert.equal(morning.querySelectorAll('[data-do=nightcontract]').length, 2)
+
+  // nothing waiting: only the approved list; nothing at all: no panel
+  const calm = renderNightPage(doc, { crew: { ...crew, contracts: crew.contracts.slice(1) }, now: NOW })
+  assert.equal(calm.querySelector('.nightWaiting'), null)
+  assert.notEqual(calm.querySelector('.nightApproved'), null)
+  const bare = renderNightPage(doc, { crew: emptyCrew(), now: T0 })
+  assert.equal(bare.querySelector('.nightRules'), null)
+  assert.equal(renderNightPage(doc, { crew: { ...crew, contracts: undefined }, now: NOW }).querySelector('.nightWaiting'), null)
+  const noTest = renderNightPage(doc, { crew: { ...crew, contracts: [{ ...crew.contracts[0], jobId: null }] }, now: NOW })
+  assert.deepEqual(buttonsOf(noTest.querySelector('.ruleItem')), ['Approve rule', 'Reject'])
+})
+
+test('the Contracts page lists rules waiting for approval, then the rules in force', () => {
+  const crew = runningCrew()
+  const list = renderNightContracts(doc, crew.contracts)
+  assert.deepEqual(list.querySelectorAll('h2').map(h => h.textContent), ['Waiting for your approval', 'In force'])
+  const [waiting, approved] = list.querySelectorAll('.nightRules')
+  assert.equal(waiting.querySelector('.panelHead .tag').textContent, '1 waiting')
+  assert.equal(waiting.querySelectorAll('.ruleItem').length, 1)
+  assert.deepEqual(waiting.querySelectorAll('[data-do=nightcontract]').map(b => b.textContent), ['Approve rule', 'Reject'])
+  assert.equal(approved.querySelector('.panelHead .tag').textContent, '3')
+  assert.equal(approved.querySelectorAll('.ruleItem').length, 3)
+  assert.equal(approved.querySelectorAll('[data-do=nightcontract]').length, 0)
+  assert.deepEqual(approved.querySelectorAll('.ruleItem .tag').map(tag => tag.textContent), ['Enforced since 7777777', 'Joins at the next cycle', 'night2: its module is not on the branch'])
+  assert.equal(list.querySelectorAll('.ruleItem').length, 4)
+  assert.equal(list.textContent.includes('A rule nobody wanted'), false)
+  assert.match(waiting.querySelector('.ruleNote').textContent, /^Approve once/)
+  const empty = renderNightContracts(doc, [])
+  assert.equal(empty.querySelector('.nightWaiting .empty').textContent, 'The Contract Keeper has not proposed any rules yet.')
+  assert.equal(empty.querySelector('.nightWaiting').querySelector('.tag').textContent, '0 waiting')
+  assert.match(empty.querySelector('.nightApproved .empty').textContent, /No rule is in force yet/)
+  const decided = renderNightContracts(doc, crew.contracts.filter(c => c.status === 'approved'))
+  assert.equal(decided.querySelector('.nightWaiting .empty').textContent, 'No rule is waiting for you.')
+})
+
+test('the older timed auto-approval sits in a closed details with its buttons', () => {
+  const off = renderSleepContracts(doc, null)
+  assert.equal(off.tagName, 'details')
+  assert.equal('open' in off.attributes, false)
+  assert.equal(off.querySelector('summary').textContent, 'Older: timed auto-approval for single runs')
+  assert.deepEqual(off.querySelectorAll('button').map(b => [b.attributes['data-do'], b.textContent]), [['grant', 'New contract']])
+  assert.equal(off.querySelector('.panelHead .tag').textContent, 'Manual')
+  const on = renderSleepContracts(doc, { mode: 'live', hours: 6, expires: T0 + 6 * HOUR })
+  assert.deepEqual(on.querySelectorAll('button').map(b => [b.attributes['data-do'], b.textContent]), [['revoke', 'Revoke contract'], ['grant', 'Replace contract']])
+  assert.equal(on.querySelector('h3').textContent, 'Live repair')
+  assert.equal(on.querySelector('.panelHead .tag').textContent, 'Active')
+  assert.match(on.textContent, /Expires 22 Dec|Expires 23 Dec/)
+  assert.ok([...on.walk()].every(n => n.tagName !== 'script'))
+})
+
+test('no night module parses HTML, and the version 1 hero uses the same large title', () => {
+  for (const file of ['night-format.js', 'night-view.js']) {
+    const source = readFileSync(new URL('../src/ui/' + file, import.meta.url), 'utf8')
+    assert.equal(source.includes('innerHTML'), false, file)
+    assert.equal(source.includes('insertAdjacentHTML'), false, file)
+  }
+  const old = { id: 'old', name: 'old', started: T0, deadline: T0 + 6 * 3600000, ended: null, updated: T0, cycle: 1, stats: {}, patrol: {}, sonar: {}, tests: {}, timeline: [] }
+  assert.equal(renderCrewPage(doc, { crews: [old], now: T0 + 60000 }).querySelector('h2').textContent, 'The night manager')
+  const page = renderCrewPage(doc, { crews: [runningCrew()], now: NOW, selected: 'keeper' })
+  assert.equal(page.querySelector('#nightResults').attributes['data-agent'], 'keeper')
 })

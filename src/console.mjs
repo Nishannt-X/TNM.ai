@@ -9,6 +9,7 @@ import { hasNestedTernary, prove, quote } from './proof.mjs'
 import { getSource, inspectRepo, openDraft } from './github.mjs'
 import { connections, projectRepo } from './connections.mjs'
 import { analyze, propose } from './repository.mjs'
+import { decideContract, readContracts } from './contracts.mjs'
 
 const project = resolve(import.meta.dirname, '..')
 const modes = ['demo', 'live', 'patrol']
@@ -218,7 +219,7 @@ function busSummary(value) {
 }
 
 // ---------- Night crew, version 2: every field is copied through an allow-list with a size or range ----------
-const nightAgents = ['scout', 'builder', 'hunter', 'fixer', 'sonar', 'mutation', 'reviewer', 'sentinel']
+const nightAgents = ['scout', 'builder', 'hunter', 'fixer', 'keeper', 'sonar', 'mutation', 'reviewer', 'sentinel']
 const nightRoles = new Set([...nightAgents, 'shift', 'tirion', 'release', 'bus', 'job', 'omega', 'report', 'work', 'check', 'review'])
 const nightBugStatuses = ['noticed', 'found', 'fixed', 'dismissed']
 const nightMetricKeys = ['tests', 'coverage', 'mutationScore', 'sonarIssues', 'features', 'modules']
@@ -307,12 +308,46 @@ function nightAgent(agent) {
   }
 }
 
+const contractStatuses = ['proposed', 'approved', 'rejected']
+
+// Rules the Contract Keeper proposed. Only these named fields leave the server; the test source and memory ids stay behind.
+function nightContract(item) {
+  if (!object(item) || !validId(item.id) || !contractStatuses.includes(item.status)) return null
+  const commits = {}
+  if (object(item.commits)) for (const [run, sha] of Object.entries(item.commits).slice(0, 8)) if (validId(run) && commitOf(sha)) commits[run] = sha
+  return {
+    id: item.id, status: item.status, title: clip(item.title, 120), rule: clip(item.rule, 400), why: clip(item.why, 400), module: clip(item.module, 80),
+    testFile: clip(item.testFile, 200), proof: clip(item.proof, 200), run: validId(item.run) ? item.run : null, jobId: validId(item.jobId) ? item.jobId : null,
+    bugId: clip(item.bugId, 40), commits, proposedAt: instant(item.proposedAt), decidedAt: instant(item.decidedAt), note: clip(item.note, 300)
+  }
+}
+
+const nightContracts = list => (Array.isArray(list) ? list : []).slice(-40).map(nightContract).filter(Boolean)
+
+// All contracts across nights live in runs/.contracts; a click there shows at once, before the supervisor's next cycle.
+function registryOf(root) {
+  const dir = join(root, '.contracts')
+  try {
+    return directory(dir) ? nightContracts(readContracts(dir)) : []
+  } catch {
+    return []
+  }
+}
+
+function withDecisions(list, registry) {
+  const fresh = new Map(registry.map(item => [item.id, item]))
+  return list.map(item => {
+    const decided = fresh.get(item.id)
+    return item.status === 'proposed' && decided && decided.status !== 'proposed' ? { ...item, status: decided.status, decidedAt: decided.decidedAt ?? item.decidedAt } : item
+  })
+}
+
 function nightMetrics(value) {
   const source = object(value) ? value : {}
   return { ...Object.fromEntries(nightMetricKeys.map(key => [key, measure(source[key])])), gate: clip(source.gate, 20) }
 }
 
-function nightSnapshot(crew, id, dir) {
+function nightSnapshot(crew, id, dir, registry) {
   const stats = object(crew.stats) ? crew.stats : {}
   const current = object(crew.current) ? crew.current : null
   const tail = nightTail(readSlice(join(dir, 'night-shift.jsonl'), 256 * 1024, true)?.text)
@@ -344,17 +379,18 @@ function nightSnapshot(crew, id, dir) {
     jobs: (Array.isArray(crew.jobs) ? crew.jobs : []).slice(-120).map(nightJob).filter(Boolean),
     bugs: (Array.isArray(crew.bugs) ? crew.bugs : []).slice(-60).map(nightBug).filter(Boolean),
     stats: Object.fromEntries(nightStatKeys.map(key => [key, number(stats[key])])),
+    contracts: withDecisions(nightContracts(crew.contracts), registry),
     ...tail,
     report: report ? report.text + (report.truncated ? '\n\n_Report truncated. Read the full file locally._\n' : '') : null,
     digest: digest?.text ?? null
   }
 }
 
-function crewSnapshot(root, id) {
+function crewSnapshot(root, id, registry) {
   const dir = join(root, id)
   const crew = parse(read(join(dir, 'crew.json'), 1024 * 1024))
   if (!object(crew) || !Number.isSafeInteger(crew.started)) return null
-  if (crew.version === 2) return nightSnapshot(crew, id, dir)
+  if (crew.version === 2) return nightSnapshot(crew, id, dir, registry)
   const stats = object(crew.stats) ? crew.stats : {}
   const router = object(crew.router) ? crew.router : {}
   const usage = object(router.usage) ? router.usage : {}
@@ -635,18 +671,19 @@ export function createConsole(cwd = project, start = launch, {
   function state() {
     const runs = []
     const crews = []
+    const registry = registryOf(root)
     if (directory(root)) {
       for (const entry of readdirSync(root, { withFileTypes: true })) {
         if (!entry.isDirectory()) continue
         const item = snapshot(root, entry.name)
         if (item) runs.push(item.run)
-        const crew = validId(entry.name) ? crewSnapshot(root, entry.name) : null
+        const crew = validId(entry.name) ? crewSnapshot(root, entry.name, registry) : null
         if (crew) crews.push(crew)
       }
     }
     return {
       runs: runs.sort((a, b) => b.started - a.started), contract: active()?.contract ?? null, queue: readQueue(),
-      crews: crews.sort((a, b) => b.started - a.started)
+      crews: crews.sort((a, b) => b.started - a.started), nightContracts: registry
     }
   }
 
@@ -727,6 +764,19 @@ export function createConsole(cwd = project, start = launch, {
     if (path === '/api/decision') {
       requireThat(count === 2 && validId(id) && statuses.includes(status), 400, 'Invalid decision')
       return decide(id, status)
+    }
+    if (path === '/api/night/contract') {
+      requireThat(count === 2 && validId(id) && statuses.includes(status), 400, 'Invalid rule decision')
+      const dir = join(root, '.contracts')
+      const known = directory(dir) ? registryOf(root).find(item => item.id === id) : null
+      requireThat(known, 404, 'Rule not found')
+      requireThat(known.status === 'proposed', 409, 'This rule was already ' + known.status)
+      try {
+        decideContract(dir, id, status)
+      } catch {
+        requireThat(false, 409, 'The rule could not be decided')
+      }
+      return { id, status }
     }
     if (path === '/api/contract') {
       const revoke = count === 1 && body.revoke === true

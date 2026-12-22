@@ -4,18 +4,20 @@ import { ago, compact, duration, isStopped, morningStatus, num, shiftClock, stam
 export const DASH = '–'
 export const STEPS = 3
 
-// The eight agents, in the order the work flows.
+// The nine agents, in the order the work flows.
 export const NIGHT_AGENTS = [
   { id: 'scout', name: 'Scout', tone: 'violet', does: 'Finds the work and picks the next job' },
   { id: 'builder', name: 'Builder', tone: 'blue', does: 'Builds features from the backlog, with tests' },
   { id: 'hunter', name: 'Bug Hunter', tone: 'rose', does: 'Compares code with the spec and proves bugs with failing tests' },
   { id: 'fixer', name: 'Fixer', tone: 'gold', does: 'Makes the failing tests pass' },
+  { id: 'keeper', name: 'Contract Keeper', tone: 'orchid', does: 'Turns each fixed bug into a rule you approve once' },
   { id: 'sonar', name: 'Sonar Fixer', tone: 'peach', does: 'Clears real SonarQube findings' },
   { id: 'mutation', name: 'Mutation Hunter', tone: 'mint', does: 'Writes tests that catch planted bugs' },
   { id: 'reviewer', name: 'Reviewer', tone: 'cyan', does: 'Challenges every change before it is accepted' },
   { id: 'sentinel', name: 'Sentinel', tone: 'lime', does: 'Re-tests the night branch after every commit' }
 ]
-const byId = Object.fromEntries(NIGHT_AGENTS.map(agent => [agent.id, agent]))
+// No prototype: an id such as "constructor" from a log line must not find an agent.
+const byId = Object.assign(Object.create(null), Object.fromEntries(NIGHT_AGENTS.map(agent => [agent.id, agent])))
 const OTHER = { id: 'crew', name: 'Crew', tone: 'blue' }
 const DONE = ['accepted', 'clean']
 
@@ -80,6 +82,11 @@ export function beforeNow(crew) {
 
 export const acceptedJobs = crew => (crew.jobs ?? []).filter(job => job.status === 'accepted')
 export const heldJobs = crew => (crew.jobs ?? []).filter(job => job.status === 'held')
+
+// A drafted rule or a proved bug is accepted work with no commit. It counts for its agent, never as an accepted change.
+const NO_COMMIT = { contract: 'Rule drafted', bughunt: 'Bug proved' }
+export const badgeOf = job => (Object.hasOwn(NO_COMMIT, job?.kind) ? NO_COMMIT[job.kind] : '')
+export const changeJobs = crew => acceptedJobs(crew).filter(job => !badgeOf(job))
 const provedBugs = crew => (crew.bugs ?? []).filter(bug => bug.status === 'found' || bug.status === 'fixed')
 
 function bugItems(bug) {
@@ -92,7 +99,7 @@ export function counts(crew) {
   const sum = list => list.reduce((total, bug) => total + bugItems(bug).length, 0)
   const fixed = sum(proved.filter(bug => bug.status === 'fixed'))
   const found = sum(proved)
-  return { accepted: acceptedJobs(crew).length, held: heldJobs(crew).length, bugs: found, fixed, open: found - fixed }
+  return { accepted: changeJobs(crew).length, held: heldJobs(crew).length, bugs: found, fixed, open: found - fixed }
 }
 
 // ---------- Now sentence ----------
@@ -149,11 +156,20 @@ function fallbackMetric(id, crew) {
     builder: plural(done.length, 'feature') + ' built',
     hunter: plural(counts(crew).bugs, 'bug') + ' proved',
     fixer: plural(done.length, 'fix', 'fixes') + ' accepted',
+    keeper: plural(done.filter(job => job.kind === 'contract').length, 'rule') + ' drafted',
     sonar: plural(sum(done, 'findings'), 'finding') + ' fixed',
     mutation: plural(sum(done, 'killed'), 'planted bug') + ' caught',
     reviewer: plural(heldJobs(crew).length, 'change') + ' sent back',
     sentinel: plural(acceptedJobs(crew).filter(job => job.commit).length, 'commit') + ' verified'
   }[id]
+}
+
+// Who is busy when the supervisor did not say: the maker in a work step, the Reviewer in a review step, Sentinel in a check step.
+function busyNow(crew, id) {
+  const step = stepOf(crew.current?.step)
+  if (step?.phase === 'review') return id === 'reviewer'
+  if (step?.phase === 'check') return id === 'sentinel'
+  return crew.current?.agent === id
 }
 
 export function agentBoard(crew) {
@@ -163,15 +179,16 @@ export function agentBoard(crew) {
     const given = supplied.get(base.id)
     const mine = jobs.filter(job => job.agent === base.id)
     const done = mine.filter(job => DONE.includes(job.status)).length
-    const working = !crew.ended && (given ? given.status === 'working' : crew.current?.agent === base.id)
+    const working = !crew.ended && (given ? given.status === 'working' : busyNow(crew, base.id))
+    const waiting = !working && !crew.ended && given?.status === 'waiting'
     const accepted = given ? n0(given.accepted) : done
     const held = given ? n0(given.held) : mine.length - done
     return {
       id: base.id, name: base.name, tone: base.tone, does: words(given?.does) || base.does,
-      working, statusLabel: working ? 'Working now' : 'Idle',
+      working, statusLabel: working ? 'Working now' : waiting ? 'Waiting' : 'Idle',
       doing: working ? words(given?.doing) || words(crew.current?.title) : '',
       ...splitMetric(words(given?.metric) || fallbackMetric(base.id, crew)),
-      accepted, held, tally: `accepted ${accepted} · sent back ${held}`
+      accepted, held, tally: `accepted ${accepted}, sent back ${held}`
     }
   })
 }
@@ -189,12 +206,44 @@ export function commitUrl(crew, commit) {
 export function acceptedList(crew) {
   return newestFirst(acceptedJobs(crew)).map(job => {
     const agent = agentInfo(job.agent)
+    const badge = badgeOf(job)
     return {
       id: job.id, title: words(job.title) || job.id, summary: words(job.summary), proof: words(job.proof) || 'All checks passed',
-      agent: agent.id, agentName: agent.name, tone: agent.tone, commit: shortSha(job.commit), commitUrl: commitUrl(crew, job.commit),
-      rounds: n0(job.rounds)
+      agent: agent.id, agentName: agent.name, tone: agent.tone, badge, commit: badge ? '' : shortSha(job.commit),
+      commitUrl: badge ? null : commitUrl(crew, job.commit), rounds: n0(job.rounds)
     }
   })
+}
+
+// Time a job took, from its own start and end.
+export function tookText(job) {
+  const ms = n0(job.endedAt) - n0(job.startedAt)
+  return known(job.startedAt) && known(job.endedAt) && ms >= 0 ? duration(ms) : DASH
+}
+
+const STATUS_TEXT = Object.assign(Object.create(null), { accepted: ['Accepted', 'green'], clean: ['Clean', 'green'], held: ['Held', 'red'] })
+// Which jobs say something about an agent: its own work, everything Scout planned, what Reviewer judged, what Sentinel verified.
+const SHOWN = Object.assign(Object.create(null), { scout: ['accepted', 'clean', 'held'], reviewer: ['accepted', 'held'], sentinel: ['accepted'] })
+
+// One agent's results tonight: accepted, clean and held jobs, newest first.
+export function agentResults(crew, id) {
+  const base = byId[id]
+  if (!base) return null
+  const statuses = SHOWN[id] ?? ['accepted', 'clean', 'held']
+  const own = id in SHOWN ? crew.jobs ?? [] : (crew.jobs ?? []).filter(job => job.agent === id)
+  const rows = newestFirst(own.filter(job => statuses.includes(job.status))).map(job => {
+    const badge = job.status === 'accepted' ? badgeOf(job) : ''
+    const [label, tone] = STATUS_TEXT[job.status]
+    return {
+      id: job.id, title: words(job.title) || job.id, status: job.status, statusLabel: label, statusTone: tone,
+      summary: words(job.summary) || (job.status === 'held' ? words(job.reason) || words(job.review?.notes) : ''),
+      proof: words(job.proof) || (job.status === 'held' ? 'No proof was recorded.' : job.status === 'clean' ? 'Nothing wrong was found.' : 'All checks passed'),
+      took: tookText(job), badge, commit: badge ? '' : shortSha(job.commit), commitUrl: badge ? null : commitUrl(crew, job.commit),
+      canView: job.status === 'accepted'
+    }
+  })
+  const tally = status => rows.filter(row => row.status === status).length
+  return { id: base.id, name: base.name, tone: base.tone, does: base.does, rows, accepted: tally('accepted'), clean: tally('clean'), held: tally('held') }
 }
 
 // Accepted work grouped by the agent that did it, in the order of the board.
@@ -236,20 +285,22 @@ function phaseOf(event) {
 }
 
 const titleOf = d => words(d.title) || words(isObject(d.job) ? d.job.title : d.job) || words(d.jobId) || ''
-const agentIdOf = (e, d) => [e.role, d.agent, isObject(d.job) ? d.job.agent : null].find(id => byId[id]) ?? null
+// A release row names its job by id; the job row knows which agent did it.
+const jobIdOf = d => (typeof d.job === 'string' ? d.job : words(d.jobId))
+const agentIdOf = (e, d, jobs = new Map()) => [e.role, d.agent, isObject(d.job) ? d.job.agent : null, jobs.get(jobIdOf(d))?.agent].find(id => byId[id]) ?? null
 const join = parts => parts.filter(Boolean).join(' · ')
 const countText = (value, word) => known(value) ? plural(value, word) : ''
 const said = value => words(value).replaceAll('_', ' ')
 
-function lineFor(e, d) {
+function lineFor(e, d, jobs) {
   const { role, event } = e
   const phase = phaseOf(event)
-  if (phase) return phaseLine(e, d, phase)
+  if (phase) return phaseLine(e, d, phase, jobs)
   if (role === 'shift') {
     return {
       start: ['green', 'The night shift started', known(d.hours) ? `Planned for ${plural(d.hours, 'hour')}` : ''],
       resume: ['amber', 'The shift restarted and picked up where it left off', join([known(d.boot) ? 'Restart ' + d.boot : '', known(d.gapMs) ? 'Offline for ' + duration(d.gapMs) : ''])],
-      waiting: ['amber', 'Waiting for Tirion to come back', join([said(d.reason), known(d.waitMin) ? plural(d.waitMin, 'minute') : '', d.until ? 'Next try at ' + stamp(d.until) : ''])],
+      waiting: ['amber', 'Waiting for Tirion to come back', join([said(d.reason) || said(d.kind), known(d.waitMin) ? plural(d.waitMin, 'minute') : '', d.until ? 'Next try at ' + stamp(d.until) : ''])],
       ended: ['', 'The night shift ended', join([countText(d.cycles, 'cycle'), countText(d.boots, 'start')])]
     }[event] ?? null
   }
@@ -266,8 +317,19 @@ function lineFor(e, d) {
   }
   if (role === 'release') return releaseLine(e, d)
   if (role === 'bus' && event === 'published') return busLine(d)
+  if (role === 'keeper') return keeperLine(event, d)
   if (role === 'sentinel') return sentinelLine(event, d)
   return null
+}
+
+// The Contract Keeper proposes a rule; the person approves or rejects it; the keeper then adds its test to the night branch.
+function keeperLine(event, d) {
+  const title = titleOf(d) || 'a rule'
+  return {
+    approved: ['green', 'You approved a rule: ' + title, ''],
+    rejected: ['amber', 'You rejected a rule: ' + title, ''],
+    enforced: ['green', 'Rule enforced on the night branch: ' + title, '']
+  }[event] ?? null
 }
 
 function releaseLine(e, d) {
@@ -282,6 +344,7 @@ function releaseLine(e, d) {
 function busLine(d) {
   const bug = isObject(d.bug) ? d.bug : { title: d.bug ?? d.title, expected: d.expected, actual: d.actual, module: d.module }
   const name = words(bug.title) || 'a bug'
+  if (d.type === 'contract.proposed') return ['amber', 'Rule proposed, waiting for you: ' + (words(d.title) || 'a new rule'), words(d.summary)]
   if (d.type === 'bug.noticed') return ['amber', 'Bug noticed: ' + name, words(bug.module)]
   if (d.type === 'bug.proved') {
     return ['red', 'Bug proved by a failing test: ' + name, words(bug.expected) || words(bug.actual) ? `Expected ${words(bug.expected) || 'something else'}, got ${words(bug.actual) || 'something else'}` : words(bug.module)]
@@ -308,10 +371,10 @@ function sentinelLine(event, d) {
 const APPROVED = ['approve', 'approved', 'accept', 'accepted']
 const REJECTED = ['request_changes', 'reject', 'rejected', 'send_back', 'held']
 
-function phaseLine(e, d, { phase, round }) {
+function phaseLine(e, d, { phase, round }, jobs) {
   const title = titleOf(d)
   if (phase === 'work') {
-    const who = agentIdOf(e, d)
+    const who = agentIdOf(e, d, jobs)
     const size = join([countText(d.files, 'file'), countText(d.lines, 'line'), known(d.added) || known(d.deleted) ? `+${n0(d.added)} -${n0(d.deleted)}` : ''])
     return ['', `${who ? agentInfo(who).name : 'The crew'} wrote round ${round}`, join([title, size])]
   }
@@ -330,28 +393,30 @@ function phaseLine(e, d, { phase, round }) {
 }
 
 // The chip names whoever the row is about.
-function chipFor(e, d) {
+function chipFor(e, d, jobs) {
   const phase = phaseOf(e.event)
   if (phase?.phase === 'check') return agentInfo('sentinel')
   if (phase?.phase === 'review') return agentInfo('reviewer')
-  const id = agentIdOf(e, d)
+  if (e.role === 'bus' && typeof d.type === 'string' && d.type.startsWith('contract.')) return agentInfo('keeper')
+  const id = agentIdOf(e, d, jobs)
   if (id) return agentInfo(id)
   return { shift: { name: 'Shift', tone: 'violet' }, tirion: { name: 'Tirion', tone: 'gold' } }[e.role] ?? OTHER
 }
 
 // Returns null for events the page has no sentence for.
-export function describeNight(e) {
+export function describeNight(e, jobs = new Map()) {
   if (!isObject(e) || typeof e.event !== 'string') return null
   const d = isObject(e.data) ? e.data : {}
-  const line = lineFor(e, d)
-  if (!line) return null
-  const chip = chipFor(e, d)
+  const line = lineFor(e, d, jobs)
+  if (!Array.isArray(line)) return null
+  const chip = chipFor(e, d, jobs)
   return { at: e.at, agent: chip.name, tone: chip.tone, status: line[0], title: line[1], detail: line[2] }
 }
 
 // Newest first.
 export function nightFeed(crew, limit = 30) {
-  return (crew.timeline ?? []).map(describeNight).filter(Boolean).slice(-limit).reverse()
+  const jobs = new Map((crew.jobs ?? []).map(job => [job.id, job]))
+  return (crew.timeline ?? []).map(row => describeNight(row, jobs)).filter(Boolean).slice(-limit).reverse()
 }
 
 // ---------- Hero and morning ----------
@@ -416,3 +481,156 @@ export function proofFacts(crew, now) {
     ['Omega resumes', num(stats.omegaResumes)]
   ]
 }
+
+// ---------- Workflow: how work moves between the nine agents ----------
+
+// The six makers in reading order: two columns, three rows.
+export const MAKERS = ['builder', 'hunter', 'fixer', 'keeper', 'sonar', 'mutation']
+// Drawing space of the workflow lines: x runs 0 to 1000 across the board, y is in pixels.
+export const FLOW_SIZE = { width: 1000, height: 604 }
+
+const arrowAt = (dir, x, y) => ({
+  right: [[x, y], [x - 8, y - 5], [x - 8, y + 5]],
+  down: [[x, y], [x - 4.5, y - 9], [x + 4.5, y - 9]],
+  up: [[x, y], [x - 4.5, y + 9], [x + 4.5, y + 9]]
+})[dir].map(point => point.join(',')).join(' ')
+
+const route = (points, dir, labelAt = null) => ({ d: 'M' + points.map(point => point.join(' ')).join(' L'), arrow: arrowAt(dir, ...points.at(-1)), labelAt })
+
+const nameOf = id => (id === 'makers' ? 'the makers' : agentInfo(id).name)
+
+// Four forward steps and four paths that carry work back or sideways.
+export const FLOW_EDGES = [
+  { id: 'scout-makers', from: 'scout', to: 'makers', kind: 'forward', label: '', ...route([[120, 302], [145, 302]], 'right') },
+  { id: 'makers-reviewer', from: 'makers', to: 'reviewer', kind: 'forward', label: '', ...route([[565, 302], [590, 302]], 'right') },
+  { id: 'reviewer-sentinel', from: 'reviewer', to: 'sentinel', kind: 'forward', label: '', ...route([[710, 302], [735, 302]], 'right') },
+  { id: 'sentinel-branch', from: 'sentinel', to: 'branch', kind: 'forward', label: '', ...route([[855, 302], [880, 302]], 'right') },
+  { id: 'hunter-fixer', from: 'hunter', to: 'fixer', kind: 'return', label: 'failing test', ...route([[470, 200], [470, 216], [240, 216], [240, 232]], 'down', [355, 216]) },
+  { id: 'fixer-keeper', from: 'fixer', to: 'keeper', kind: 'return', label: 'new rule', ...route([[320, 302], [390, 302]], 'right', [355, 284]) },
+  { id: 'sentinel-scout', from: 'sentinel', to: 'scout', kind: 'return', label: 'new scan', ...route([[795, 196], [795, 22], [60, 22], [60, 196]], 'down', [428, 22]) },
+  { id: 'reviewer-makers', from: 'reviewer', to: 'makers', kind: 'return', label: 'sent back', ...route([[650, 408], [650, 582], [355, 582], [355, 560]], 'up', [502, 582]) }
+]
+
+// The path the work is on right now.
+export function activePath(crew, now) {
+  const none = { edges: [], agent: null }
+  if (crew.ended || isStopped(crew, now)) return none
+  const last = (crew.timeline ?? []).at(-1)
+  if (last?.role === 'shift' && last.event === 'waiting') return none
+  const current = crew.current
+  if (current) {
+    const step = stepOf(current.step)
+    if (step?.phase === 'review') return { edges: ['makers-reviewer'], agent: 'reviewer' }
+    if (step?.phase === 'check') return { edges: ['reviewer-sentinel'], agent: 'sentinel' }
+    const agent = byId[current.agent] ? current.agent : null
+    if (step && step.round > 1) return { edges: ['reviewer-makers'], agent }
+    return { edges: ['scout-makers', ...(agent === 'fixer' ? ['hunter-fixer'] : []), ...(agent === 'keeper' ? ['fixer-keeper'] : [])], agent }
+  }
+  if (last?.role === 'sentinel' && last.event === 'pushed') return { edges: ['sentinel-branch'], agent: 'sentinel' }
+  if (last?.role === 'scout' || (crew.agents ?? []).some(agent => agent.id === 'scout' && agent.status === 'working')) return { edges: ['sentinel-scout'], agent: 'scout' }
+  return none
+}
+
+export function workflow(crew, now) {
+  const board = new Map(agentBoard(crew).map(card => [card.id, card]))
+  const active = activePath(crew, now)
+  const node = id => ({ ...board.get(id), lit: board.get(id).working || active.agent === id })
+  const changes = changeJobs(crew).length
+  return {
+    start: node('scout'),
+    makers: MAKERS.map(node),
+    review: node('reviewer'),
+    guard: node('sentinel'),
+    end: {
+      id: 'branch', name: 'Night branch', big: String(changes), unit: changes === 1 ? 'accepted change' : 'accepted changes',
+      branch: words(crew.branch), pr: crew.pr ? { label: heroInfo(crew, now).prLabel, url: crew.pr.url } : null
+    },
+    edges: FLOW_EDGES.map(edge => ({
+      ...edge, active: active.edges.includes(edge.id), legend: `${nameOf(edge.from)} to ${nameOf(edge.to)}: ${edge.label}`
+    })),
+    returns: FLOW_EDGES.filter(edge => edge.kind === 'return').map(edge => ({ id: edge.id, active: active.edges.includes(edge.id), text: `${nameOf(edge.from)} to ${nameOf(edge.to)}: ${edge.label}` })),
+    active
+  }
+}
+
+// An agent id from a hash such as #crew/night2/fixer, or null.
+export const pickAgent = id => (typeof id === 'string' && byId[id] ? id : null)
+
+// ---------- Results through the night: one dot per job, one line for accepted changes ----------
+
+const CHART = { left: 4, right: 4, top: 12, bottom: 12 }
+const MIN_SPAN = 30 * 60000
+const TICK_MINUTES = [10, 30, 60, 120, 180, 360]
+const MAX_TICKS = 5
+const round1 = value => Math.round(value * 10) / 10
+const spot = (t, value, span, max) => ({
+  x: round1(CHART.left + (100 - CHART.left - CHART.right) * t / span),
+  y: round1(100 - CHART.bottom - (100 - CHART.top - CHART.bottom) * value / max)
+})
+
+export function resultsChart(crew, now) {
+  const started = n0(crew.started)
+  const timed = (crew.jobs ?? []).filter(job => STATUS_TEXT[job.status] && known(job.endedAt ?? job.startedAt))
+    .map((job, index) => ({ job, index, t: Math.max(0, (job.endedAt ?? job.startedAt) - started) }))
+    .sort((a, b) => a.t - b.t || a.index - b.index)
+  const end = crew.ended ? n0(crew.ended) - started : Math.max(0, n0(now) - started)
+  const span = Math.max(timed.at(-1)?.t ?? 0, end, MIN_SPAN)
+  const total = timed.filter(({ job }) => job.status === 'accepted' && !badgeOf(job)).length
+  const max = Math.max(1, total)
+  let level = 0
+  const steps = [spot(0, 0, span, max)]
+  const dots = timed.map(({ job, t }) => {
+    const change = job.status === 'accepted' && !badgeOf(job)
+    if (change) {
+      steps.push(spot(t, level, span, max))
+      level++
+      steps.push(spot(t, level, span, max))
+    }
+    const agent = agentInfo(job.agent)
+    const verdict = job.status === 'accepted' ? (badgeOf(job) || 'accepted').toLowerCase() : job.status === 'held' ? 'sent back' : 'clean'
+    return {
+      id: job.id, ...spot(t, level, span, max), agent: agent.id, name: agent.name, tone: agent.tone, held: job.status === 'held',
+      label: `${agent.name}, ${words(job.title) || job.id}, ${verdict} after ${duration(t)}`
+    }
+  })
+  steps.push(spot(span, level, span, max))
+  const ticks = []
+  const step = (TICK_MINUTES.find(minutes => span / (minutes * 60000) <= MAX_TICKS) ?? 720) * 60000
+  for (let t = 0; t <= span; t += step) ticks.push({ x: spot(t, 0, span, max).x, label: t === 0 ? 'Start' : duration(t) })
+  const used = [...new Map(dots.map(dot => [dot.agent, { id: dot.agent, name: dot.name, tone: dot.tone }])).values()]
+  return {
+    empty: !dots.length, dots, steps: steps.map(point => point.x + ',' + point.y).join(' '), ticks, max, total, legend: used,
+    base: spot(0, 0, span, max).y, top: spot(0, max, span, max).y,
+    summary: dots.length ? `${plural(total, 'accepted change')} from ${plural(dots.length, 'job')} in ${duration(span)}` : 'No results yet. Each job appears here when it finishes.'
+  }
+}
+
+// ---------- Contracts: rules a person approves once ----------
+
+// "Enforced since <commit>", "Joins at the next cycle", or the note that says why it could not be enforced.
+export function ruleState(contract) {
+  const commit = Object.values(isObject(contract.commits) ? contract.commits : {}).map(shortSha).find(Boolean)
+  if (commit) return { label: 'Enforced since ' + commit, tone: 'green' }
+  if (words(contract.note)) return { label: words(contract.note), tone: 'amber' }
+  return { label: 'Joins at the next cycle', tone: '' }
+}
+
+function contractRow(contract) {
+  const state = contract.status === 'approved' ? ruleState(contract)
+    : contract.status === 'rejected' ? { label: 'Rejected', tone: 'red' } : { label: 'Waiting for you', tone: 'amber' }
+  return {
+    id: contract.id, status: contract.status, title: words(contract.title) || 'Untitled rule', rule: words(contract.rule), why: words(contract.why),
+    proof: words(contract.proof), module: words(contract.module), run: words(contract.run), jobId: words(contract.jobId),
+    canView: !!(words(contract.run) && words(contract.jobId)), stateLabel: state.label, stateTone: state.tone
+  }
+}
+
+export function contractGroups(contracts) {
+  const rows = (Array.isArray(contracts) ? contracts : []).filter(item => isObject(item) && typeof item.id === 'string').map(contractRow)
+  return {
+    all: rows, waiting: rows.filter(row => row.status === 'proposed'), approved: rows.filter(row => row.status === 'approved'),
+    rejected: rows.filter(row => row.status === 'rejected')
+  }
+}
+
+export const CONTRACT_NOTE = 'Approve once, and every later change must pass its test, tonight and on later nights.'
