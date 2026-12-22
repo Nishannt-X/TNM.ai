@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -153,10 +153,27 @@ export function agentEnv(route, { HOME, USER, LOGNAME } = process.env) {
   return { PATH: [dirname(process.execPath), ...FIXED_PATH.split(':')].join(':'), HOME, USER, LOGNAME, TMPDIR: tmpdir(), ...route.env }
 }
 
-function spawnTirion(binary, args, { cwd, env, timeoutMs, maxBuffer }) {
+// If the supervisor was killed, its agent may still be writing to this workspace. Stop it before a new one starts.
+export async function stopLeftover(pidFile) {
+  if (!existsSync(pidFile)) return false
+  const pid = Number(readFileSync(pidFile, 'utf8'))
+  rmSync(pidFile, { force: true })
+  if (!Number.isInteger(pid) || pid < 2) return false
+  const command = await new Promise(resolve => execFile('/bin/ps', ['-p', String(pid), '-o', 'command='], (_error, stdout) => resolve(String(stdout ?? ''))))
+  if (!command.includes('tirion')) return false
+  try { process.kill(pid, 'SIGKILL') } catch { return false }
+  return true
+}
+
+async function spawnTirion(binary, args, { cwd, env, timeoutMs, maxBuffer, pidFile = '' }) {
+  if (pidFile) await stopLeftover(pidFile)
   return new Promise(resolve => {
-    execFile(binary, args, { cwd, env, timeout: timeoutMs, killSignal: 'SIGKILL', maxBuffer },
-      (error, stdout, stderr) => resolve({ stdout: String(stdout ?? ''), stderr: String(stderr ?? ''), killed: Boolean(error?.killed), code: error ? (error.code ?? 1) : 0 }))
+    const child = execFile(binary, args, { cwd, env, timeout: timeoutMs, killSignal: 'SIGKILL', maxBuffer },
+      (error, stdout, stderr) => {
+        if (pidFile) rmSync(pidFile, { force: true })
+        resolve({ stdout: String(stdout ?? ''), stderr: String(stderr ?? ''), killed: Boolean(error?.killed), code: error ? (error.code ?? 1) : 0 })
+      })
+    if (pidFile && child.pid) writeFileSync(pidFile, String(child.pid))
   })
 }
 
@@ -166,7 +183,7 @@ function spawnTirion(binary, args, { cwd, env, timeoutMs, maxBuffer }) {
  * @param {{ timeoutMs?: number, maxBuffer?: number, agent?: boolean, cwd?: string, mode?: string, binary?: string }} options
  */
 export async function defaultRun(prompt, route, { timeoutMs, maxBuffer, agent = false, cwd, mode = 'edit', binary = tirionBinary() }) {
-  if (agent) return spawnTirion(binary, agentArgs(prompt, route, mode), { cwd, env: agentEnv(route), timeoutMs, maxBuffer })
+  if (agent) return spawnTirion(binary, agentArgs(prompt, route, mode), { cwd, env: agentEnv(route), timeoutMs, maxBuffer, pidFile: cwd + '.agent.pid' })
   const scratch = await mkdtemp(join(tmpdir(), 'tnm-tirion-'))
   try {
     const { HOME, USER, LOGNAME } = process.env

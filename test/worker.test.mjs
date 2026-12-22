@@ -266,3 +266,27 @@ test('a session that Tirion ends early because tests still fail counts when it h
   const env2 = setup(() => ({ ...early, stderr: early.stderr + '\nerror: quota exhausted; resets in 1h' }))
   try { await assert.rejects(agent('hunt', { cwd: '/tmp' }), error => error.kind === 'quota') } finally { env2.cleanup() }
 })
+
+test('a leftover agent is stopped before a new one starts, and unrelated processes are left alone', async () => {
+  const { stopLeftover } = await import('../src/worker.mjs')
+  const { spawn } = await import('node:child_process')
+  const { writeFileSync, existsSync } = await import('node:fs')
+  const dir = mkdtempSync(join(tmpdir(), 'tnm-pid-'))
+  const file = join(dir, 'ws.agent.pid')
+  const start = tag => spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)', tag])
+  const old = start('tirion-fake')
+  const other = start('something-else')
+  try {
+    assert.equal(await stopLeftover(file), false)
+    const gone = new Promise(resolve => old.on('exit', (_code, signal) => resolve(signal)))
+    writeFileSync(file, String(old.pid))
+    assert.equal(await stopLeftover(file), true)
+    assert.equal(await gone, 'SIGKILL')
+    assert.equal(existsSync(file), false)
+    writeFileSync(file, String(other.pid))
+    assert.equal(await stopLeftover(file), false)
+    assert.equal(other.killed || other.exitCode !== null, false)
+    writeFileSync(file, 'nonsense')
+    assert.equal(await stopLeftover(file), false)
+  } finally { other.kill('SIGKILL'); rmSync(dir, { recursive: true, force: true }) }
+})
