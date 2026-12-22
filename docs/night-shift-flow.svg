@@ -1,0 +1,236 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1310 950" width="1310" height="950" role="img" aria-labelledby="t d" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
+  <title id="t">TNM.ai Night Shift event flow</title>
+  <desc id="d">A supervisor dispatches five agent lanes every five minutes. Scout and Sentinel track GitHub main. Sonar Fixer, Mutation Hunter and Counterexample Patrol call Tirion on Claude Sonnet. Omega checkpoints every step so a watchdog can resume after kill -9. A durable event bus carries loop-back handoffs between agents: tests.request, suite.extend, sonar.retry, interlock and regression. Verified drafts land in a morning review queue for human approval.</desc>
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#070b18"/>
+      <stop offset="1" stop-color="#121935"/>
+    </linearGradient>
+    <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="3" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#5b6b99"/>
+    </marker>
+    <marker id="a-req" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#f472b6"/></marker>
+    <marker id="a-ext" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#2dd4bf"/></marker>
+    <marker id="a-retry" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#fbbf24"/></marker>
+    <marker id="a-lock" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#f87171"/></marker>
+    <marker id="a-reg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#a78bfa"/></marker>
+    <style>
+      .card { fill: #111933; stroke: #2a3767; stroke-width: 1.2; }
+      .title { fill: #eef2ff; font-size: 15px; font-weight: 700; }
+      .sub { fill: #94a3c9; font-size: 11.5px; }
+      .step { fill: #cdd6f4; font-size: 11.5px; }
+      .tag { font-size: 10px; font-weight: 700; letter-spacing: .08em; }
+      .wire { fill: none; stroke: #33416e; stroke-width: 1.6; }
+      .flow { fill: none; stroke-width: 2; stroke-dasharray: 6 8; animation: dash 1.6s linear infinite; }
+      .slow { animation-duration: 3s; }
+      .rev { animation-direction: reverse; }
+      .loop { fill: none; stroke-width: 2; stroke-dasharray: 5 6; animation: dash 1.4s linear infinite; }
+      .chip { font-size: 10.5px; font-weight: 700; letter-spacing: .02em; }
+      @keyframes dash { to { stroke-dashoffset: -28; } }
+      .lane { animation: lane 15s infinite; }
+      @keyframes lane { 0%, 18%, 100% { stroke: #2a3767; stroke-width: 1.2; } 4%, 14% { stroke: var(--c); stroke-width: 2.4; } }
+      .beat { animation: beat 1.2s ease-out infinite; transform-origin: center; transform-box: fill-box; }
+      @keyframes beat { 0% { transform: scale(.6); opacity: .9; } 100% { transform: scale(2.4); opacity: 0; } }
+      .twinkle { animation: tw 4s ease-in-out infinite; }
+      @keyframes tw { 50% { opacity: .2; } }
+      .plug { animation: plug 9s infinite; }
+      @keyframes plug { 0%, 60%, 100% { opacity: 0; } 64%, 80% { opacity: 1; } }
+      @media (prefers-reduced-motion: reduce) { .flow, .loop, .lane, .beat, .twinkle, .plug { animation: none; } .plug { opacity: 0; } }
+    </style>
+  </defs>
+
+  <rect width="1310" height="950" fill="url(#sky)"/>
+  <g fill="#c7d2fe">
+    <circle class="twinkle" cx="420" cy="30" r="1.2"/><circle class="twinkle" cx="760" cy="58" r="1" style="animation-delay:1s"/>
+    <circle class="twinkle" cx="1010" cy="24" r="1.4" style="animation-delay:2s"/><circle class="twinkle" cx="1180" cy="66" r="1" style="animation-delay:.5s"/>
+    <circle class="twinkle" cx="610" cy="20" r="1" style="animation-delay:3s"/><circle class="twinkle" cx="880" cy="40" r="1.1" style="animation-delay:1.6s"/>
+  </g>
+  <circle cx="1255" cy="42" r="16" fill="#fde68a" opacity=".9"/><circle cx="1263" cy="36" r="14" fill="#0b1020"/>
+
+  <text x="60" y="48" fill="#eef2ff" font-size="24" font-weight="800">TNM.ai Night Shift <tspan fill="#94a3c9" font-weight="500" font-size="16">· event flow</tspan></text>
+  <text x="60" y="72" class="sub" font-size="13">Five agents, one durable supervisor, one event bus, six unattended hours. Nothing merges without you.</text>
+
+  <!-- Row 1: external systems -->
+  <g>
+    <rect class="card" x="60" y="100" width="230" height="62" rx="12"/>
+    <text x="78" y="126" class="title">GitHub · origin/main</text>
+    <text x="78" y="146" class="sub">exact commit snapshot</text>
+
+    <rect class="card" x="320" y="100" width="230" height="62" rx="12"/>
+    <text x="338" y="126" class="title">SonarQube Cloud</text>
+    <text x="338" y="146" class="sub">open issues · freshness check</text>
+
+    <rect class="card" x="580" y="100" width="230" height="62" rx="12"/>
+    <text x="598" y="126" class="title">Watchdog</text>
+    <text x="598" y="146" class="sub">restarts after crash or kill -9</text>
+
+    <rect class="card" x="840" y="100" width="410" height="62" rx="12"/>
+    <text x="858" y="126" class="title">Future AGI Omega · durable journal</text>
+    <text x="858" y="146" class="sub">omega.json checkpoints · tools.jsonl · batch receipts</text>
+  </g>
+
+  <!-- Row 1 to supervisor -->
+  <path class="wire" d="M175,162 V200" marker-end="url(#arrow)"/>
+  <path class="flow" stroke="#7dd3fc" d="M175,162 V200"/>
+  <path class="wire" d="M435,162 V200" marker-end="url(#arrow)"/>
+  <path class="flow" stroke="#fbbf24" d="M435,162 V200"/>
+  <path class="wire" d="M695,162 V200"/>
+  <path class="flow slow" stroke="#f87171" d="M695,162 V200"/>
+  <path class="wire" d="M1045,162 V200"/>
+  <path class="flow rev" stroke="#34d399" d="M1045,162 V200"/>
+  <text x="1055" y="186" class="sub">checkpoint ⇅ resume</text>
+
+  <!-- Supervisor -->
+  <rect x="60" y="200" width="1190" height="70" rx="14" fill="#141f45" stroke="#4f5fa3" stroke-width="1.6"/>
+  <circle cx="92" cy="235" r="7" fill="#34d399"/>
+  <circle class="beat" cx="92" cy="235" r="7" fill="none" stroke="#34d399" stroke-width="2"/>
+  <text x="112" y="230" class="title" font-size="17">Night Shift supervisor</text>
+  <text x="112" y="252" class="sub">tick every 5 min · heartbeat every 60 s · bus tasks first, then lanes alternate · one model call per tick · report rewritten every minute</text>
+  <g class="plug">
+    <rect x="1000" y="214" width="232" height="42" rx="10" fill="#3b1d2a" stroke="#f87171"/>
+    <text x="1014" y="232" fill="#fecaca" font-size="12" font-weight="700">⚡ kill -9 → watchdog restart</text>
+    <text x="1014" y="248" fill="#fca5a5" font-size="11">Omega resumes at the next step</text>
+  </g>
+
+  <!-- Dispatch lines -->
+  <g>
+    <path class="wire" d="M155,270 V330" marker-end="url(#arrow)"/><path class="flow" stroke="#7dd3fc" d="M155,270 V330"/>
+    <path class="wire" d="M357,270 V330" marker-end="url(#arrow)"/><path class="flow" stroke="#6ee7b7" d="M357,270 V330"/>
+    <path class="wire" d="M559,270 V330" marker-end="url(#arrow)"/><path class="flow" stroke="#fbbf24" d="M559,270 V330"/>
+    <path class="wire" d="M761,270 V330" marker-end="url(#arrow)"/><path class="flow" stroke="#f472b6" d="M761,270 V330"/>
+    <path class="wire" d="M963,270 V330" marker-end="url(#arrow)"/><path class="flow" stroke="#a78bfa" d="M963,270 V330"/>
+  </g>
+
+  <!-- Output bus to review queue -->
+  <path class="wire" d="M619,330 V300 H1170 V330" marker-end="url(#arrow)"/>
+  <path class="wire" d="M821,330 V300"/><path class="wire" d="M1023,330 V300"/>
+  <path class="flow slow" stroke="#60a5fa" d="M619,330 V300 H1170 V330"/>
+  <text x="1080" y="294" class="sub">verified drafts</text>
+
+  <!-- Lanes -->
+  <g>
+    <rect class="card lane" style="--c:#7dd3fc" x="60" y="330" width="190" height="230" rx="12"/>
+    <text x="76" y="352" class="tag" fill="#7dd3fc">LANE 1</text>
+    <text x="76" y="372" class="title">Scout</text>
+    <text x="76" y="390" class="sub">finds the work</text>
+    <text x="76" y="420" class="step">› git fetch origin main</text>
+    <text x="76" y="442" class="step">› export exact snapshot</text>
+    <text x="76" y="464" class="step">› match Sonar revision</text>
+    <text x="76" y="486" class="step">› stale scan ⇒ no edits</text>
+
+    <rect class="card lane" style="--c:#6ee7b7; animation-delay:3s" x="262" y="330" width="190" height="230" rx="12"/>
+    <text x="278" y="352" class="tag" fill="#6ee7b7">LANE 2</text>
+    <text x="278" y="372" class="title">Sentinel</text>
+    <text x="278" y="390" class="sub">guards main</text>
+    <text x="278" y="420" class="step">› main moved?</text>
+    <text x="278" y="442" class="step">› run full test suite</text>
+    <text x="278" y="464" class="step">› log pass / fail count</text>
+
+    <rect class="card lane" style="--c:#fbbf24; animation-delay:6s" x="464" y="330" width="190" height="230" rx="12"/>
+    <text x="480" y="352" class="tag" fill="#fbbf24">LANE 3</text>
+    <text x="480" y="372" class="title">Sonar Fixer</text>
+    <text x="480" y="390" class="sub">repair + adversarial review</text>
+    <text x="480" y="420" class="step">› pick top Sonar issue</text>
+    <text x="480" y="442" class="step">› Tirion writes the fix</text>
+    <text x="480" y="464" class="step">› tests in isolated copy</text>
+    <text x="480" y="486" class="step">› Tirion reviews the diff</text>
+    <text x="480" y="508" class="step">› appeal → reverify</text>
+    <text x="480" y="530" class="step">› quota? defer, not drop</text>
+
+    <rect class="card lane" style="--c:#f472b6; animation-delay:9s" x="666" y="330" width="190" height="230" rx="12"/>
+    <text x="682" y="352" class="tag" fill="#f472b6">LANE 4</text>
+    <text x="682" y="372" class="title">Mutation Hunter</text>
+    <text x="682" y="390" class="sub">tests that must bite</text>
+    <text x="682" y="420" class="step">› coverage gap map</text>
+    <text x="682" y="442" class="step">› Tirion writes tests</text>
+    <text x="682" y="464" class="step">› safety scan</text>
+    <text x="682" y="486" class="step">› plant 12 mutants</text>
+    <text x="682" y="508" class="step">› keep only if ≥ 50% die</text>
+
+    <rect class="card lane" style="--c:#a78bfa; animation-delay:12s" x="868" y="330" width="190" height="230" rx="12"/>
+    <text x="884" y="352" class="tag" fill="#a78bfa">LANE 5</text>
+    <text x="884" y="372" class="title">Counterexample</text>
+    <text x="884" y="390" class="sub">behaviour patrol</text>
+    <text x="884" y="420" class="step">› Tirion refactors pricing</text>
+    <text x="884" y="442" class="step">› 128 contract baskets</text>
+    <text x="884" y="464" class="step">› 1 audit per tick</text>
+    <text x="884" y="486" class="step">› 73 × 8,400 baskets</text>
+    <text x="884" y="508" class="step">› any cent off ⇒ held</text>
+  </g>
+
+  <!-- Right column: review -->
+  <rect x="1090" y="330" width="160" height="120" rx="12" fill="#10213f" stroke="#60a5fa" stroke-width="1.4"/>
+  <text x="1106" y="356" class="title">Morning queue</text>
+  <text x="1106" y="378" class="step">drafts/*.patch</text>
+  <text x="1106" y="398" class="step">morning-report.md</text>
+  <text x="1106" y="418" class="step">Slack-style digest</text>
+  <text x="1106" y="438" class="sub">wins and failures</text>
+  <path class="wire" d="M1170,450 V478" marker-end="url(#arrow)"/>
+  <path class="flow slow" stroke="#60a5fa" d="M1170,450 V478"/>
+  <rect x="1090" y="478" width="160" height="82" rx="12" fill="#1a2a1f" stroke="#34d399" stroke-width="1.4"/>
+  <text x="1106" y="504" class="title">You</text>
+  <text x="1106" y="526" class="step">approve / reject</text>
+  <text x="1106" y="546" class="step">→ draft PR, never merge</text>
+
+  <!-- Tirion band -->
+  <g>
+    <path class="wire" d="M559,560 V760"/><path class="flow" stroke="#fb923c" d="M559,560 V760"/><path class="flow rev slow" stroke="#fde68a" d="M569,560 V760"/>
+    <path class="wire" d="M761,560 V760"/><path class="flow" stroke="#fb923c" d="M761,560 V760"/><path class="flow rev slow" stroke="#fde68a" d="M771,560 V760"/>
+    <path class="wire" d="M963,560 V760"/><path class="flow" stroke="#fb923c" d="M963,560 V760"/><path class="flow rev slow" stroke="#fde68a" d="M973,560 V760"/>
+  </g>
+  <!-- Event bus band with loop-back handoffs (drawn over the Tirion pipes, which pass behind it) -->
+  <g>
+    <rect x="60" y="590" width="1190" height="132" rx="14" fill="#0f1d2b" stroke="#2dd4bf" stroke-width="1.6"/>
+    <text x="80" y="616" class="title" font-size="16" fill="#ccfbf1">Event bus</text>
+    <text x="80" y="636" class="sub" fill="#99f6e4">runs/&lt;name&gt;/bus.json · durable</text>
+    <text x="80" y="654" class="sub">dedupe on type + key</text>
+    <text x="80" y="672" class="sub">priority 1 first, then oldest</text>
+    <text x="80" y="690" class="sub">claimed at a crash ⇒ re-run</text>
+    <text x="80" y="708" class="sub">supervisor still schedules</text>
+
+    <!-- R1/R2: Sonar Fixer -> Mutation Hunter -->
+    <path class="loop" stroke="#f472b6" d="M610,560 V640 H710 V566" marker-end="url(#a-req)"/>
+    <text x="660" y="634" class="chip" fill="#f9a8d4" text-anchor="middle">tests.request</text>
+    <!-- R3: Mutation Hunter -> Sonar Fixer's verification suite -->
+    <path class="loop" stroke="#2dd4bf" d="M720,560 V662 H600 V566" marker-end="url(#a-ext)" style="animation-delay:.3s"/>
+    <text x="660" y="656" class="chip" fill="#5eead4" text-anchor="middle">suite.extend</text>
+    <!-- R3/R3b: Mutation Hunter -> Sonar Fixer retry with feedback -->
+    <path class="loop" stroke="#fbbf24" d="M735,560 V684 H585 V566" marker-end="url(#a-retry)" style="animation-delay:.6s"/>
+    <text x="660" y="678" class="chip" fill="#fde68a" text-anchor="middle">sonar.retry</text>
+    <!-- R4: Sentinel red main -> pause Sonar Fixer and Mutation Hunter -->
+    <path class="loop slow" stroke="#f87171" d="M400,560 V706 H810 V566" marker-end="url(#a-lock)"/>
+    <path class="loop slow" stroke="#f87171" d="M520,706 V566" marker-end="url(#a-lock)"/>
+    <text x="410" y="700" class="chip" fill="#fca5a5">interlock</text>
+    <text x="830" y="716" class="sub" fill="#fca5a5" font-size="10.5">patrol keeps running</text>
+    <!-- R5: Patrol counterexample -> regression test draft -->
+    <path class="loop" stroke="#a78bfa" d="M1000,560 V650 H845 V566" marker-end="url(#a-reg)" style="animation-delay:.9s"/>
+    <text x="922" y="644" class="chip" fill="#c4b5fd" text-anchor="middle">regression</text>
+    <text x="922" y="668" class="sub" fill="#c4b5fd" font-size="10.5" text-anchor="middle">no model call</text>
+
+    <text x="1080" y="616" class="step">loops always end:</text>
+    <text x="1080" y="636" class="sub">a fix reopens at most once</text>
+    <text x="1080" y="660" class="step">morning report</text>
+    <text x="1080" y="680" class="sub">→ Handoffs section</text>
+    <text x="1080" y="698" class="sub">crew.json → bus</text>
+  </g>
+
+  <g>
+    <rect x="60" y="760" width="1190" height="76" rx="14" fill="#2a1a10" stroke="#fb923c" stroke-width="1.6"/>
+    <text x="84" y="790" class="title" font-size="17" fill="#ffedd5">Tirion router → Claude Sonnet 5.5</text>
+    <text x="84" y="814" class="sub" fill="#fed7aa">roles: repair · review · tests · refactor — tool-denied, ephemeral sessions · quota / rate-limit / timeout classified · parked routes persist across restarts · tokens and cost logged per call</text>
+  </g>
+
+  <!-- Legend -->
+  <g font-size="11.5" fill="#94a3c9">
+    <line x1="60" y1="880" x2="96" y2="880" stroke="#fb923c" stroke-width="2" stroke-dasharray="6 8"/><text x="104" y="884">request to Tirion</text>
+    <line x1="230" y1="880" x2="266" y2="880" stroke="#fde68a" stroke-width="2" stroke-dasharray="6 8"/><text x="274" y="884">model answer</text>
+    <line x1="380" y1="880" x2="416" y2="880" stroke="#60a5fa" stroke-width="2" stroke-dasharray="6 8"/><text x="424" y="884">verified draft</text>
+    <line x1="530" y1="880" x2="566" y2="880" stroke="#34d399" stroke-width="2" stroke-dasharray="6 8"/><text x="574" y="884">Omega checkpoint / resume</text>
+    <line x1="770" y1="880" x2="806" y2="880" stroke="#2dd4bf" stroke-width="2" stroke-dasharray="5 6"/><text x="814" y="884">bus handoff (loop back)</text>
+    <text x="60" y="916">Every lane runs inside an Omega workflow with sync checkpoints. Lanes glow in turn; agents hand work back over the bus. Holds, deferrals and failed handoffs are reported, never hidden.</text>
+  </g>
+</svg>

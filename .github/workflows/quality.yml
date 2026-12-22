@@ -21,6 +21,8 @@ jobs:
         run: node src/replay.mjs sample/pricing.js "$BASE_SHA"
       - run: npm run coverage
       - name: Scan this revision and require a passing gate
+        # Free plan supports main and pull requests targeting main.
+        if: github.ref == 'refs/heads/main' || github.event_name == 'pull_request'
         uses: SonarSource/sonarqube-scan-action@v9.0.0
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}

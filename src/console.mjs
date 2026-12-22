@@ -6,12 +6,28 @@ import { join, resolve } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { hasNestedTernary, prove, quote } from './proof.mjs'
 
+import { getSource, inspectRepo, openDraft } from './github.mjs'
+import { connections, projectRepo } from './connections.mjs'
+import { analyze, propose } from './repository.mjs'
+
 const project = resolve(import.meta.dirname, '..')
 const modes = ['demo', 'live', 'patrol']
+const runModes = [...modes, 'night', 'triage']
 const hours = [1, 6, 12]
 const statuses = ['approved', 'rejected']
+const queueStatuses = ['pending_approval', 'held', 'deferred', 'resolved_upstream', 'merged']
+const safeKey = value => typeof value === 'string' && /^[A-Za-z0-9_-]{1,80}$/.test(value)
+// Mutation Hunter keys are `tests:<repo-relative file>:<12 hex of the source sha256>` (see testgap.mjs).
+export function testKey(value) {
+  const match = typeof value === 'string' && /^tests:([\w./-]{1,200}):[0-9a-f]{12}$/.exec(value)
+  return !!match && match[1].split('/').every(part => part !== '' && part !== '.' && part !== '..')
+}
+const queueKey = value => safeKey(value) || testKey(value)
+const sha256 = text => createHash('sha256').update(text).digest('hex')
 const assets = new Map([
   ['/', ['index.html', 'text/html']], ['/app.js', ['app.js', 'text/javascript']],
+  ['/tool-status.js', ['tool-status.js', 'text/javascript']],
+  ['/crew-format.js', ['crew-format.js', 'text/javascript']], ['/crew-view.js', ['crew-view.js', 'text/javascript']],
   ['/sky.js', ['sky.js', 'text/javascript']], ['/style.css', ['style.css', 'text/css']]
 ])
 const stat = path => lstatSync(path, { throwIfNoEntry: false })
@@ -61,7 +77,7 @@ function telemetry(data) {
     if (Number.isFinite(data[key])) out[key] = data[key]
   }
   if (typeof data.ok === 'boolean') out.ok = data.ok
-  if ([...modes, 'night'].includes(data.mode)) out.mode = data.mode
+  if ([...modes, 'night', 'triage'].includes(data.mode)) out.mode = data.mode
   if (Array.isArray(data.next)) out.next = data.next.filter(x => typeof x === 'string')
   if (typeof data.baseline === 'string') out.baseline = data.baseline
   if (data.issue) {
@@ -91,12 +107,178 @@ function eventsFrom(text) {
   return events
 }
 
+// Read at most `limit` bytes from the start (or the end) of a regular file without following links.
+function readSlice(path, limit, fromEnd = false) {
+  let fd
+  try {
+    fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+    const info = fstatSync(fd)
+    if (!info.isFile()) return null
+    const length = Math.min(info.size, limit)
+    const start = fromEnd ? info.size - length : 0
+    const bytes = Buffer.alloc(length)
+    let offset = 0
+    while (offset < length) {
+      const n = readSync(fd, bytes, offset, length - offset, start + offset)
+      if (!n) break
+      offset += n
+    }
+    let view = bytes.subarray(0, offset)
+    if (start > 0) view = view.subarray(view.indexOf(10) + 1 || view.length)
+    const text0 = new TextDecoder('utf8', { ignoreBOM: true }).decode(view)
+    let end = text0.length
+    while (end > 0 && text0[end - 1] === '\uFFFD') end--
+    const text = text0.slice(0, end)
+    return { text, truncated: info.size > limit }
+  } catch {
+    return null
+  } finally {
+    if (fd !== undefined) closeSync(fd)
+  }
+}
+
+const object = value => !!value && typeof value === 'object' && !Array.isArray(value)
+const clip = (value, size) => typeof value === 'string' ? value.slice(0, size) : null
+const number = value => Number.isFinite(value) ? value : 0
+const whole = value => Number.isSafeInteger(value) ? value : null
+const instant = value => typeof value === 'string' && value.length <= 40 && Number.isFinite(Date.parse(value)) ? value : null
+const words = (value, count = 8) => Array.isArray(value) ? value.filter(x => typeof x === 'string').slice(0, count).map(x => x.slice(0, 40)) : []
+const crewRoles = new Set(['shift', 'scout', 'sentinel', 'sonar', 'triage', 'repair', 'review', 'appeal', 'challenge', 'reverify',
+  'finalReview', 'write', 'verify', 'omega', 'mutation', 'tests', 'patrol', 'tirion', 'release', 'report'])
+const crewNumbers = ['index', 'step', 'checked', 'total', 'batches', 'pass', 'fail', 'score', 'killed', 'uncovered', 'selected',
+  'skipped', 'retries', 'attempts', 'ms', 'inputTokens', 'outputTokens', 'costUsd', 'gapMs', 'boot', 'cycle', 'cycles', 'boots',
+  'remainingMin', 'laneForS', 'tirionCalls', 'hours', 'contractBaskets', 'linesFound', 'linesHit', 'pct', 'files', 'processed', 'tickMs']
+const crewText = { stage: 40, verdict: 40, risk: 20, route: 80, model: 80, role: 40, kind: 40, lane: 40, signal: 20, baseline: 20,
+  mode: 20, reason: 160, message: 160, file: 200, testFile: 200, from: 40, to: 40, sha: 40, revision: 40, lastEvent: 80, project: 80 }
+const crewFlags = ['ok', 'stale', 'retry']
+
+function issueOf(issue) {
+  if (!object(issue) || typeof issue.key !== 'string' || typeof issue.rule !== 'string') return null
+  return { key: issue.key.slice(0, 80), rule: issue.rule.slice(0, 80), severity: clip(issue.severity, 20), file: clip(issue.file, 200),
+    line: whole(issue.line), message: clip(issue.message, 160) }
+}
+
+// Night-shift rows carry arbitrary worker payloads; publish only a typed allowlist.
+function crewData(data) {
+  const out = {}
+  for (const key of crewNumbers) if (Number.isFinite(data[key])) out[key] = data[key]
+  for (const key of crewFlags) if (typeof data[key] === 'boolean') out[key] = data[key]
+  for (const [key, size] of Object.entries(crewText)) if (typeof data[key] === 'string') out[key] = data[key].slice(0, size)
+  for (const key of ['parkedUntil', 'retryAfter', 'started']) if (instant(data[key])) out[key] = data[key]
+  for (const key of ['next', 'lanes', 'parked']) if (Array.isArray(data[key])) out[key] = words(data[key])
+  const issue = issueOf(data.issue)
+  if (issue) out.issue = issue
+  const witness = telemetry({ witness: data.witness }).witness
+  if (witness) out.witness = witness
+  return out
+}
+
+function crewTail(text) {
+  const timeline = []
+  const latest = {}
+  let lastHeartbeat = null
+  for (const line of (text ?? '').split('\n')) {
+    const { at, role, event, data = {} } = parse(line) ?? {}
+    if (!instant(at) || !crewRoles.has(role) || typeof event !== 'string' || !/^\w{1,40}$/.test(event) || !object(data)) continue
+    if (event === 'heartbeat') {
+      lastHeartbeat = at
+      continue
+    }
+    const row = { at, role, event, data: crewData(data) }
+    latest[role] = row
+    if (event !== 'after_superstep') timeline.push(row)
+  }
+  return { timeline: timeline.slice(-60), latest, lastHeartbeat }
+}
+
+function tally(value) {
+  const out = { total: number(value?.total) }
+  for (const status of queueStatuses) out[status] = number(value?.[status])
+  return out
+}
+
+const busTask = task => ({
+  id: clip(task.id, 20), type: clip(task.type, 40), key: clip(task.key, 120), from: clip(task.from, 40), to: clip(task.to, 40),
+  cause: clip(task.cause, 200), status: clip(task.status, 12), attempts: number(task.attempts),
+  payload: { file: clip(task.payload?.file, 200), testFile: clip(task.payload?.testFile, 200) },
+  result: { reason: clip(task.result?.reason, 200) }
+})
+
+const typeCounts = value => Object.fromEntries(Object.entries(object(value) ? value : {}).filter(([, n]) => Number.isFinite(n)).slice(0, 12).map(([type, n]) => [type.slice(0, 40), n]))
+
+// Agent-to-agent handoffs: counts plus the newest dozen tasks, with every field bounded.
+function busSummary(value) {
+  const bus = object(value) ? value : {}
+  return {
+    ...Object.fromEntries(['total', 'open', 'claimed', 'done', 'failed'].map(key => [key, number(bus[key])])),
+    byType: typeCounts(bus.byType),
+    recent: (Array.isArray(bus.recent) ? bus.recent : []).filter(object).slice(-12).map(busTask)
+  }
+}
+
+function crewSnapshot(root, id) {
+  const dir = join(root, id)
+  const crew = parse(read(join(dir, 'crew.json'), 256 * 1024))
+  if (!object(crew) || !Number.isSafeInteger(crew.started)) return null
+  const stats = object(crew.stats) ? crew.stats : {}
+  const router = object(crew.router) ? crew.router : {}
+  const usage = object(router.usage) ? router.usage : {}
+  const patrol = object(crew.patrol) ? crew.patrol : {}
+  const lane = object(crew.lane) ? crew.lane : {}
+  const tail = readSlice(join(dir, 'night-shift.jsonl'), 256 * 1024, true)
+  const report = readSlice(join(dir, 'morning-report.md'), 32 * 1024)
+  const digest = readSlice(join(dir, 'morning-digest.txt'), 4096)
+  const errors = Array.isArray(stats.errors) ? stats.errors.filter(object) : []
+  const summary = {
+    id,
+    name: validId(crew.name) ? crew.name : id,
+    started: crew.started,
+    deadline: whole(crew.deadline),
+    ended: whole(crew.ended),
+    updated: whole(crew.updated),
+    cycle: whole(crew.cycle) ?? 0,
+    mainSha: typeof crew.mainSha === 'string' && /^[0-9a-f]{40}$/.test(crew.mainSha) ? crew.mainSha : null,
+    lane: { current: typeof lane.current === 'string' && /^[\w:-]{1,40}$/.test(lane.current) ? lane.current : 'idle', since: whole(lane.since) },
+    patrol: {
+      state: ['pending', 'repairing', 'auditing', 'passed', 'mismatch', 'rejected'].includes(patrol.state) ? patrol.state : 'pending',
+      batches: number(patrol.batches), checked: number(patrol.checked), reason: clip(patrol.reason, 200)
+    },
+    stats: {
+      ...Object.fromEntries(['spanMs', 'maxGapMs', 'heartbeats', 'resumes', 'downtimeMs', 'tirionCalls', 'inputTokens', 'outputTokens',
+        'costUsd', 'failovers', 'patrolBatches', 'basketsChecked', 'mismatches', 'omegaCheckpoints', 'omegaResumes'].map(key => [key, number(stats[key])])),
+      failoverKinds: words(stats.failoverKinds),
+      handoffs: {
+        ...Object.fromEntries(['published', 'completed', 'failed', 'reclaimed', 'interlocks'].map(key => [key, number(stats.handoffs?.[key])])),
+        byType: typeCounts(stats.handoffs?.byType)
+      },
+      errorCount: errors.length,
+      errors: errors.slice(-5).map(e => ({ at: instant(e.at), role: clip(e.role, 40), message: clip(e.message, 160) }))
+    },
+    router: {
+      routes: (Array.isArray(router.routes) ? router.routes : []).filter(r => object(r) && typeof r.id === 'string').slice(0, 12)
+        .map(r => ({ id: r.id.slice(0, 80), parkedUntil: instant(r.parkedUntil), reason: clip(r.reason, 60) })),
+      usage: {
+        calls: number(usage.calls), inputTokens: number(usage.inputTokens), outputTokens: number(usage.outputTokens), costUsd: number(usage.costUsd),
+        byModel: Object.entries(object(usage.byModel) ? usage.byModel : {}).filter(([, n]) => Number.isFinite(n)).slice(0, 10)
+          .map(([model, calls]) => ({ model: model.slice(0, 80), calls }))
+      }
+    },
+    sonar: tally(crew.sonar),
+    tests: tally(crew.tests),
+    bus: busSummary(crew.bus),
+    ...crewTail(tail?.text),
+    report: report ? report.text + (report.truncated ? '\n\n_Report truncated. Read the full file locally._\n' : '') : null,
+    digest: digest?.text ?? null
+  }
+  return summary
+}
+
 function snapshot(root, id) {
   if (!validId(id) || !directory(root)) return null
   const dir = join(root, id)
   if (!directory(dir)) return null
   const { config, started } = parse(read(join(dir, 'shift.json'))) ?? {}
-  if (!Number.isSafeInteger(started) || ![...modes, 'night'].includes(config?.mode) || typeof config.source !== 'string') return null
+  if (!Number.isSafeInteger(started) || !runModes.includes(config?.mode) || typeof config.source !== 'string') return null
   const { mode, source, contract } = config
   const events = eventsFrom(read(join(dir, 'night-shift.jsonl')))
   const file = join(dir, 'candidate.js')
@@ -115,6 +297,10 @@ function snapshot(root, id) {
   const decision = released && saved?.binding === binding && statuses.includes(saved.status) && typeof saved.at === 'string'
     ? { status: saved.status, at: saved.at } : null
   const run = { id, mode, started, events, source, candidate, patch, report, decision }
+  const pr = parse(read(join(dir, 'draft.json'), 2048))
+  if (pr?.binding === binding && Number.isSafeInteger(pr.number) && pr.number > 0) {
+    Object.assign(run, { pull: 'https://github.com/' + projectRepo + '/pull/' + pr.number })
+  }
   return { run, contract, released, binding, receipt }
 }
 
@@ -123,7 +309,7 @@ function matchesPatch({ source, candidate, patch }) {
   const header = '--- a/sample/pricing.js\n+++ b/sample/pricing.js\n'
   if (!patch.startsWith(header) || !patch.endsWith('\n') || source === candidate) return false
   const lines = patch.slice(header.length, -1).split('\n')
-  const original = source.match(/[^\n]*\n|[^\n]+$/g) ?? []
+  const original = source.split(/(?<=\n)/)
   const result = []
   let cursor = 0
   let i = 0
@@ -184,7 +370,9 @@ async function bodyOf(req) {
   return body
 }
 
-export function createConsole(cwd = project, start = launch) {
+export function createConsole(cwd = project, start = launch, {
+  inspect = inspectRepo, readSource = getSource, draft = openDraft, proposeRepair = propose
+} = {}) {
   const root = join(cwd, 'runs')
   const authorization = join(root, '.contract.json')
   let busy = false
@@ -203,16 +391,114 @@ export function createConsole(cwd = project, start = launch) {
     return { key: grant.key, contract: { mode, hours: duration, expires } }
   }
 
+  // Sonar receipts keep their legacy name; test keys contain path separators, so their receipt name is a hash.
+  function receiptFor(runId, key) {
+    return testKey(key) ? join(root, `.tests-${sha256(runId + '\n' + key)}.json`) : join(root, `.queue-${runId}-${key}.json`)
+  }
+
+  function decisionFor(runId, key, patch) {
+    const receipt = parse(read(receiptFor(runId, key), 2048))
+    if (!statuses.includes(receipt?.status) || typeof receipt.at !== 'string') return null
+    if (receipt.binding !== undefined && receipt.binding !== sha256(patch)) return null
+    return { status: receipt.status, at: receipt.at }
+  }
+
+  function common(runId, item) {
+    const patch = typeof item.patch === 'string' && item.patch.length <= 65536 ? item.patch : ''
+    return {
+      runId,
+      key: item.key,
+      status: queueStatuses.includes(item.status) ? item.status : 'held',
+      patch,
+      createdAt: instant(item.createdAt) ?? '',
+      rationale: String(item.rationale ?? '').slice(0, 240),
+      retryAfter: instant(item.retryAfter),
+      attempts: whole(item.attempts),
+      decision: decisionFor(runId, item.key, patch)
+    }
+  }
+
+  function sonarItem(runId, item) {
+    if (!safeKey(item?.key) || !item.issue || typeof item.issue.rule !== 'string' || item.status === 'merged') return null
+    const review = object(item.review) && typeof item.review.verdict === 'string'
+      ? { verdict: item.review.verdict.slice(0, 40), risk: clip(item.review.risk, 20), notes: String(item.review.notes ?? '').slice(0, 300) } : null
+    const base = common(runId, item)
+    return {
+      ...base,
+      kind: 'sonar',
+      issue: {
+        key: item.key,
+        rule: String(item.issue.rule).slice(0, 80),
+        severity: String(item.issue.severity ?? 'INFO').slice(0, 20),
+        type: String(item.issue.type ?? 'CODE_SMELL').slice(0, 30),
+        file: String(item.issue.file ?? '').slice(0, 200),
+        line: Number.isInteger(item.issue.line) ? item.issue.line : null,
+        message: String(item.issue.message ?? '').slice(0, 300)
+      },
+      verification: {
+        ok: Boolean(item.verification?.ok),
+        stage: String(item.verification?.stage ?? 'pending').slice(0, 30)
+      },
+      review
+    }
+  }
+
+  function testItem(runId, item) {
+    if (!testKey(item?.key) || item.kind !== 'tests' || typeof item.file !== 'string' || typeof item.testFile !== 'string') return null
+    const v = object(item.verification) ? item.verification : {}
+    return {
+      ...common(runId, item),
+      kind: 'tests',
+      file: item.file.slice(0, 200),
+      testFile: item.testFile.slice(0, 200),
+      verification: {
+        ok: Boolean(v.ok),
+        stage: String(v.stage ?? 'pending').slice(0, 30),
+        killed: number(v.killed),
+        total: number(v.total),
+        score: number(v.score),
+        survivors: (Array.isArray(v.survivors) ? v.survivors : []).filter(object).slice(0, 12)
+          .map(s => ({ line: whole(s.line), from: String(s.from ?? '').slice(0, 80), to: String(s.to ?? '').slice(0, 80) }))
+      },
+      coverage: Number.isFinite(item.coverageBefore?.pct) ? item.coverageBefore.pct : null
+    }
+  }
+
+  function readQueue() {
+    const queue = []
+    if (!directory(root)) return queue
+    for (const entry of readdirSync(root, { withFileTypes: true })) {
+      if (!entry.isDirectory() || !validId(entry.name)) continue
+      const dir = join(root, entry.name)
+      const sources = [{ file: 'queue.json', limit: 512 * 1024, project: sonarItem }, { file: 'tests-queue.json', limit: 2 * 1024 * 1024, project: testItem }]
+      for (const { file, limit, project } of sources) {
+        const list = parse(read(join(dir, file), limit))
+        if (!Array.isArray(list)) continue
+        for (const item of list) {
+          const projected = project(entry.name, item)
+          if (projected) queue.push(projected)
+        }
+      }
+    }
+    return queue.sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+  }
+
   function state() {
     const runs = []
+    const crews = []
     if (directory(root)) {
       for (const entry of readdirSync(root, { withFileTypes: true })) {
         if (!entry.isDirectory()) continue
         const item = snapshot(root, entry.name)
         if (item) runs.push(item.run)
+        const crew = validId(entry.name) ? crewSnapshot(root, entry.name) : null
+        if (crew) crews.push(crew)
       }
     }
-    return { runs: runs.sort((a, b) => b.started - a.started), contract: active()?.contract ?? null }
+    return {
+      runs: runs.sort((a, b) => b.started - a.started), contract: active()?.contract ?? null, queue: readQueue(),
+      crews: crews.sort((a, b) => b.started - a.started)
+    }
   }
 
   async function decide(id, status, grant = null) {
@@ -227,9 +513,45 @@ export function createConsole(cwd = project, start = launch) {
     return decision
   }
 
-  function post(path, body) {
+  let publishing = false
+  async function publish(id) {
+    const item = snapshot(root,id)
+    requireThat(item?.released && item.run.decision?.status === 'approved' &&
+      ['live','patrol','night'].includes(item.run.mode),409,'Select an approved live repair')
+    if (item.run.pull) return { url: item.run.pull }
+    requireThat(!publishing,409,'Publication in progress')
+    publishing = true
+    try {
+      requireThat(await verified(cwd,item),409,'Patch verification failed')
+      const { sha } = await inspect(projectRepo)
+      const current = snapshot(root,id)
+      requireThat(current?.binding === item.binding && current.run.decision?.status === 'approved',409,'Approval changed')
+      const { source, candidate } = item.run
+      const pr = await draft({repo:projectRepo, path:'sample/pricing.js', sha, source, candidate})
+      save(join(root,id,'draft.json'), { binding:item.binding, number:pr.number })
+      return pr
+    } finally { publishing=false }
+  }
+
+  async function post(path, body) {
     const { mode, hours: duration, id, status } = body
     const count = Object.keys(body).length
+    if (path === '/api/publish') {
+      requireThat(count === 2 && validId(id) && body.confirm === projectRepo,400,'Confirm the target repository')
+      return publish(id)
+    }
+    if (path === '/api/inspect') return inspect(body.repo)
+    if (path === '/api/analyze' || path === '/api/propose') {
+      const { repo, sha, path: file, line } = body
+      const source = await readSource(repo,sha,file)
+      if (path === '/api/analyze') return { findings:analyze(source,file).map(({line,text})=>({line,text})) }
+      requireThat(Number.isSafeInteger(line) && body.confirm === true,400,'Confirm the selected code')
+      ensureRoot()
+      requireThat(!busy,409,'Another job is running')
+      busy=true
+      try { return await proposeRepair(root,{repo,sha,path:file,line},source) }
+      finally { busy=false }
+    }
     if (path === '/api/basket') {
       const { subtotal, weight, member, express } = body
       requireThat(count === 5 && validId(id) && Number.isInteger(subtotal) && subtotal >= 0 && subtotal <= 10000 &&
@@ -243,6 +565,15 @@ export function createConsole(cwd = project, start = launch) {
         original: quote(run.source, input), candidate: quote(run.candidate, input),
         rejected: first?.ok === false && first.candidate ? quote(first.candidate, input) : null
       }
+    }
+    if (path === '/api/queue/decision') {
+      requireThat(count === 3 && validId(body.runId) && queueKey(body.key) && statuses.includes(status), 400, 'Invalid queue decision')
+      const match = readQueue().find(q => q.runId === body.runId && q.key === body.key)
+      requireThat(match, 404, 'Queue item not found')
+      requireThat(status === 'rejected' || match.status === 'pending_approval', 409, 'Only verified drafts can be approved')
+      const decision = { status, at: new Date().toISOString() }
+      save(receiptFor(body.runId, body.key), { ...decision, binding: sha256(match.patch) })
+      return decision
     }
     if (path === '/api/decision') {
       requireThat(count === 2 && validId(id) && statuses.includes(status), 400, 'Invalid decision')
@@ -282,6 +613,7 @@ export function createConsole(cwd = project, start = launch) {
       requireThat(req.headersDistinct.host?.length === 1 && req.headers.host === host, 403, 'Invalid host')
       const path = req.url
       if (req.method === 'GET') {
+        if (path === '/api/tools') return res.end(JSON.stringify(await connections()))
         if (path === '/api/state') return res.end(JSON.stringify(state()))
         const asset = assets.get(path)
         requireThat(asset, 404, 'Not found')
@@ -292,13 +624,13 @@ export function createConsole(cwd = project, start = launch) {
         return res.end(text)
       }
       requireThat(req.method === 'POST', 405, 'Method not allowed')
-      requireThat(req.headers.origin === 'http://' + host, 403, 'Invalid origin')
+      requireThat(req.headers.origin === `http://127.0.0.1:${req.socket.localPort}`, 403, 'Invalid origin')
       requireThat(req.headersDistinct['content-type']?.length === 1 &&
         /^application\/json(?:\s*;\s*charset=utf-8)?$/i.test(req.headers['content-type']), 415, 'Expected application/json')
       res.end(JSON.stringify(await post(path, await bodyOf(req))))
     } catch (error) {
       res.statusCode = error.status ?? 500
-      res.end(JSON.stringify({ error: error.status ? error.message : 'Console unavailable' }))
+      res.end(JSON.stringify({ error: error.status ? error.message : 'Request failed. Check the public repository, file size, CLI access and branch state.' }))
     }
   })
 }

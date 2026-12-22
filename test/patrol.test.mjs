@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { auditBatch, patrol } from '../src/patrol.mjs'
 import { prove } from '../src/proof.mjs'
 
-const source = readFileSync('sample/pricing.js', 'utf8')
+const source = readFileSync('test/fixtures/original-pricing.txt', 'utf8')
 const contract = JSON.parse(readFileSync('sample/contract.json', 'utf8'))
 const passing = { ok: true, checked: 8400, witness: null }
 function directory(t) {

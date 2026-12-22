@@ -1,8 +1,12 @@
+import { renderToolStatus } from './tool-status.js'
 import { landscape } from './sky.js'
+import { renderCrewPage, renderMorningPage, tickCrew, tickMorning, h } from './crew-view.js'
+import { pickCrew, queueView } from './crew-format.js'
 const $ = s => document.querySelector(s)
 const main = $('#main'), dialog = $('dialog')
 const esc = v => String(v ?? '').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'",'&#39;')
 const paths = {
+  crew:'M21 13A9 9 0 0 1 11 3a9 9 0 1 0 10 10',
   overview:'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
   runs:'M3 12h4l3-9 4 18 3-9h4',
   contracts:'M12 2 3.5 5.5v6Q4 18 12 22q8-4 8.5-10.5v-6z M8 12l3 3 5-6',
@@ -21,8 +25,8 @@ const paths = {
   external:'M6 18 18 6M7 6h11v11'
 }
 const icon = (k,size=17) => '<svg aria-hidden="true" width="'+size+'" height="'+size+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="'+paths[k]+'"/></svg>'
-const labels = {overview:'Overview',runs:'Runs',contracts:'Sleep contracts',reports:'Reports'}
-const modes = {demo:'Scripted demo',live:'Live repair',patrol:'Night patrol',night:'Sonar watch'}
+const labels = {crew:'Night Shift',overview:'Overview',runs:'Runs',contracts:'Sleep contracts',reports:'Morning report',branch:'Tools'}
+const modes = {demo:'Scripted demo',live:'Live repair',patrol:'Night patrol',night:'Sonar watch',triage:'Sonar triage'}
 const num = v => Number(v).toLocaleString('en-US')
 const shortId = id => id.startsWith('web-') ? id.slice(0,12) : id
 const stamp = t => new Date(t).toLocaleTimeString('en-GB')
@@ -41,7 +45,7 @@ function status(r) {
   return 'Running'
 }
 const stateTag = r => tag(status(r),({'Running':'green','Approved':'green','Held':'red','Rejected':'red','Needs review':'amber'})[status(r)])
-let db={runs:[]}, page, run, lastData='', filter='all', busy=false, waiting='', toastTimer
+let db={runs:[],queue:[],crews:[]}, page, run, lastData='', filter='all', busy=false, waiting='', toastTimer
 const art=document.createElement('canvas')
 landscape(art)
 function theme(light) {
@@ -103,7 +107,12 @@ function describe(e) {
   if(e.event==='equivalent')return ['contracts','blue',e.role==='verify'?'Verification passed':'Behavior matched',num(d.checked)+' contract baskets compared']
   if(e.event==='after_superstep')return ['box','violet','Checkpoint '+(d.step+1)+' saved',d.next?.length?'Next step · '+d.next.join(', '):'All steps complete']
   const names={
-    finding:['target','violet','Shipping rule selected','sample/pricing.js · '+(d.issue?.rule??'')],
+    finding:['target','violet','Issue selected',(d.issue?.rule??'')+(d.issue?.line?' · line '+d.issue.line:'')],
+    draft_ready:['code','peach','Local PR draft ready','Verified in isolated workspace'],
+    stale_scan:['contracts','red','Stale scan blocked','SonarQube revision differs from main'],
+    plan:['layers','violet','Triage queue ranked',num(d.selected??0)+' selected of '+num(d.total??0)+' open'],
+    cycle:['clock','blue','Triage cycle started','Polling live SonarQube issues'],
+    verified:['contracts','blue','Verification passed','Isolated checks passed'],
     auditing:['runs','mint','Patrol started','Comparing prices at one-cent intervals'],
     resume:['clock','peach','Resumed from checkpoint','Saved work restored'],
     review:['code','peach','Patch ready for review','Waiting for a local decision'],
@@ -137,9 +146,26 @@ function contractCard() {
     (c?modes[c.mode]+' · Until '+stamp(c.expires):'Review required for every patch.')+'</p>'+
     link('contracts','Manage permissions '+icon('arrow',15),'text')+'</section>'
 }
-function runList(reports) {
-  return header(reports?'Reports':'Runs',launch())+'<section class="panel list">'+
-    db.runs.map(r=>link((reports?'reports/':'runs/')+r.id,'<span class="eventIcon violet">'+icon(reports?'reports':'runs')+'</span><span class="name">'+modes[r.mode]+'<small>'+esc(shortId(r.id))+'</small></span><time>'+date(r.started)+' · '+stamp(r.started)+'</time>'+stateTag(r)+icon('right'),'listRow')).join('')+'</section>'
+function queueCard() {
+  const pending=(db.queue??[]).filter(q=>q.status==='pending_approval' && !q.decision)
+  if(!(db.queue??[]).length)return ''
+  return '<section class="panel contract"><div class="panelHead"><h2>'+icon('reports',19)+'Review queue</h2>'+tag(pending.length+' pending',pending.length?'amber':'green')+'</div><p>'+num(db.queue.length)+' verified draft(s) from the night crew, staged locally for approval.</p>'+link('reports','Open morning queue '+icon('arrow',15),'text')+'</section>'
+}
+const runRows = reports => db.runs.map(r=>link((reports?'reports/':'runs/')+r.id,'<span class="eventIcon violet">'+icon(reports?'reports':'runs')+'</span><span class="name">'+modes[r.mode]+'<small>'+esc(shortId(r.id))+'</small></span><time>'+date(r.started)+' · '+stamp(r.started)+'</time>'+stateTag(r)+icon('right'),'listRow')).join('')
+function runList() {
+  return header('Runs',launch())+'<section class="panel list">'+runRows(false)+'</section>'
+}
+// Morning report page: the new DOM-built view first, the old single-run list folded away below it.
+function morningPage() {
+  const view=renderMorningPage(document,{crews:db.crews??[],id:null,queue:db.queue??[],now:Date.now()})
+  if(db.runs.length){
+    const old=h(document,'details',{class:'panel earlierRuns'},h(document,'summary',{text:'Earlier single-run reports ('+db.runs.length+')'}))
+    const rows=h(document,'div',{class:'list'})
+    rows.innerHTML=runRows(true)
+    old.append(rows)
+    view.append(old)
+  }
+  main.replaceChildren(view)
 }
 function review(r) {
   const released=last(r,'release')?.event==='review' && r.patch
@@ -149,6 +175,7 @@ function review(r) {
     (r.candidate?btn('diff','Compare code '+icon('external'),'button')+btn('basket','Test a basket '+icon('box'),'button'):'<p>No candidate yet.</p>')+
     (released?'<p>Local decisions never merge or apply changes.</p><div class="actions">'+btn('approved','Approve','primary')+btn('rejected','Reject','button')+'</div>':
     '<p>Approval requires a released review patch.</p>')+
+    (r.pull?'<hr>'+external('Open draft PR',r.pull):released && r.mode!=='demo' && r.decision?.status==='approved'?btn('publish','Create draft PR '+icon('external'),'button'):'')+
     '<hr><p>SonarQube baseline · '+esc(last(r,'sonar')?.data.baseline??'Unavailable')+'<br>Candidate gate · Pending CI</p>'+btn('log','Download event log '+icon('download',15),'text')+'</section>'
 }
 function report(r) {
@@ -163,7 +190,7 @@ function report(r) {
   const progress=r.mode==='patrol'?'<h3>Patrol coverage</h3><div class="ticks" aria-hidden="true">'+
     Array.from({length:73},(_,i)=>'<i class="'+(i<batches.length?'filled':'')+'"></i>').join('')+
     '</div><small>'+batches.length+' of 73 batches · '+num(batches.at(-1)?.data.total??0)+' baskets</small>':''
-  return header(link('reports','Reports')+' / Handover',r.report?btn('report','Download '+icon('download'),'button'):'')+
+  return header(link('reports','Morning report')+' / Handover',r.report?btn('report','Download '+icon('download'),'button'):'')+
     '<div class="columns"><section class="panel detail"><h2>'+modes[r.mode]+'</h2><p>'+date(r.started)+' · '+esc(shortId(r.id))+'</p>'+
     '<div class="summary">'+icon('moon',23)+'<span>'+esc(summary)+'</span></div>'+progress+'<h3>Evidence</h3>'+
     row('Started',stamp(r.started))+row('Last event',latest?stamp(latest.at):'Pending')+
@@ -185,20 +212,31 @@ function contracts() {
     '<section class="panel detail"><h2>Protected scope</h2><p>File · sample/pricing.js<br>Rule · javascript:S3358</p><hr><p>✓ Compare shipping prices<br>✓ Record verified approvals<br>× Edit source files<br>× Push or merge changes</p></section></div>'
 }
 function render() {
-  const [route,rawId]=location.hash.slice(1).split('/')
+  const [rawRoute,rawId]=location.hash.slice(1).split('/')
+  const route=rawRoute==='tools'?'branch':!rawRoute && db.crews?.length?'crew':rawRoute
   const id=route==='overview'?null:rawId
   page=Object.hasOwn(labels,route)?route:'overview'
-  $('nav').innerHTML=Object.entries(labels).map(([k,v])=>'<a href="'+esc('#'+k)+'" '+(page===k?'aria-current="page"':'')+'>'+icon(k,16)+v+'</a>').join('')
+  $('nav').innerHTML=Object.entries(labels).map(([k,v])=>'<a href="'+esc('#'+(k==='branch'?'tools':k))+'" '+(page===k?'aria-current="page"':'')+'>'+icon(k,16)+v+'</a>').join('')
   run=id?db.runs.find(r=>r.id===id):db.runs.find(r=>status(r)==='Running')??db.runs[0]
   document.title=labels[page]+' · TNM.ai'
+  if(page==='branch'){toolsPage().catch(()=>{$('#offline').hidden=false});return}
+  if(page==='crew'){
+    const view=renderCrewPage(document,{crews:db.crews??[],id:rawId,queue:db.queue??[],now:Date.now()})
+    main.replaceChildren(view)
+    view.querySelector('.scene')?.append(art)
+    return
+  }
+  if(page==='reports' && !id){morningPage();return}
   if(page==='contracts')main.innerHTML=contracts()
   else if(!run)main.innerHTML=header(labels[page],launch())+'<section class="panel detail"><h2>'+(id?'Run unavailable':'Start your first shift')+'</h2><p>Launch a scripted demo to see Omega reject a faulty patch and verify its replacement.</p>'+link('runs','View all runs','button')+'</section>'
-  else if(page!=='overview' && !id)main.innerHTML=runList(page==='reports')
+  else if(page!=='overview' && !id){
+    main.innerHTML=runList()
+  }
   else if(page==='reports')main.innerHTML=report(run)
   else {
     const overview=page==='overview'
     main.innerHTML=header(overview?'Overview':link('runs','Runs')+' / '+esc(shortId(run.id)),overview?repo+launch():link('reports/'+run.id,'View report '+icon('reports'),'button'))+
-      (overview?hero(run):'')+'<div class="columns">'+activity(run,overview)+'<aside>'+(overview?crew(run)+labCard()+contractCard():review(run)+crew(run))+'</aside></div>'
+      (overview?hero(run):'')+'<div class="columns">'+activity(run,overview)+'<aside>'+(overview?crew(run)+queueCard()+labCard()+contractCard():review(run)+crew(run))+'</aside></div>'
     if(overview) $('.scene').append(art)
     $('#filter').onchange=e=>{filter=e.target.value;render();$('#filter').focus()}
   }
@@ -212,10 +250,11 @@ function notify(message) {
   $('#notice').textContent=message
   toastTimer=setTimeout(()=>$('#notice').textContent='',4000)
 }
-function saveFile(name,body) {
+function saveFile(name,body) { download(run.id+'-'+name,body) }
+function download(name,body) {
   const a=document.createElement('a')
   a.href=URL.createObjectURL(new Blob([body],{type:'text/plain'}))
-  a.download=run.id+'-'+name
+  a.download=name
   a.click()
   setTimeout(()=>URL.revokeObjectURL(a.href),1000)
 }
@@ -233,6 +272,7 @@ document.addEventListener('click',e=>{
     select.onchange=()=>$('#modeInfo').textContent=({demo:'Scripted answers on the real Omega workflow. No model calls.',live:'Send the sample to your configured Tirion model for a repair. Uses your model allowance.',patrol:'Tirion proposes a repair, then Omega checks 73 batches over six hours. Keep the server awake. Uses your model allowance.'})[select.value]+(db.contract?.mode===select.value?' Sleep contract applies.':'')
     select.onchange()
   }
+  if(a==='publish')modal('Publish draft pull request',confirmForm('publish','Publish this approved pricing change on a new branch in the public Nishannt-X/TNM.ai repository. Main stays unchanged.','','Publish draft'))
   if(a==='grant')modal('Grant sleep contract',confirmForm('contract','Automatically approve verified local patches in this scope. This replaces any existing contract.',scope()+'<label>Duration<select name="hours"><option value="1">1 hour</option><option value="6">6 hours</option><option value="12">12 hours</option></select></label>','Grant contract'))
   if(a==='revoke')modal('Revoke contract',confirmForm('revoke','All future patches will need manual approval.','','Revoke now'))
   if(a==='approved'||a==='rejected')modal(a==='approved'?'Approve patch':'Reject patch',confirmForm(a,'Record a local decision for '+esc(shortId(run.id))+'. The repository stays unchanged.'))
@@ -242,6 +282,24 @@ document.addEventListener('click',e=>{
   if(a==='log')saveFile('events.jsonl',run.events.map(e=>JSON.stringify(e)).join('\n'))
   if(a==='patch')saveFile('review.patch',run.patch)
   if(a==='report')saveFile('report.md',run.report)
+  if(a==='crewreport'||a==='copydigest'){
+    const c=pickCrew(db.crews,location.hash.split('/')[1])
+    if(c && a==='crewreport')download(c.id+'-morning-report.md',c.report??'')
+    if(c && a==='copydigest')navigator.clipboard.writeText(c.digest??'').then(()=>notify('Digest copied'),()=>notify('Copy failed. Select the text instead.'))
+  }
+  if(a.startsWith('qdiff')) {
+    const item=(db.queue??[])[Number(a.slice(5))]
+    if(item){
+      const view=queueView(item)
+      modal(view.title,'')
+      dialog.querySelector('#error').before(h(document,'p',{text:view.subtitle}),h(document,'pre',{class:'new',text:item.patch}),h(document,'p',{text:'Local draft only. Nothing is pushed or merged automatically.'}))
+    }
+  }
+  if(a.startsWith('qapp')||a.startsWith('qrej')) {
+    const status=a.startsWith('qapp')?'approved':'rejected'
+    const item=(db.queue??[])[Number(a.slice(4))]
+    if(item)void fetch('/api/queue/decision',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({runId:item.runId,key:item.key,status})}).then(async r=>{const j=await r.json();if(!r.ok)throw Error(j.error);notify('Draft '+status);await sync()}).catch(err=>notify(err.message||'Could not save decision'))
+  }
   if(a==='crew')modal('Agent crew',team.map(([name,desc,,color],i)=>'<div class="agent"><span class="bot '+color+'">'+robot(i)+'</span><div>'+name+'<small>'+desc+'</small></div></div>').join('')+'<p>Omega saves each handoff. Scout and repair use Tirion in live runs. Verification and patrol use deterministic tools.</p>')
   if(a.startsWith('agent')) {
     const [name,desc,role]=team[Number(a.slice(5))]
@@ -258,7 +316,7 @@ dialog.onsubmit=async e=>{
   if(busy)return
   const form=e.target, action=form.dataset.action, data=Object.fromEntries(new FormData(form))
   if(data.hours)data.hours=Number(data.hours)
-  const [path,body]=action==='revoke'?['contract',{revoke:true}]:['approved','rejected'].includes(action)?['decision',{id:run.id,status:action}]:[action,data]
+  const [path,body]=action==='publish'?['publish',{id:run.id,confirm:'Nishannt-X/TNM.ai'}]:action==='revoke'?['contract',{revoke:true}]:['approved','rejected'].includes(action)?['decision',{id:run.id,status:action}]:[action,data]
   busy=true
   e.submitter.disabled=true
   try{
@@ -267,7 +325,7 @@ dialog.onsubmit=async e=>{
     if(!response.ok)throw Error(result.error)
     dialog.close()
     if(result.id){waiting=result.id;setTimeout(()=>{if(waiting===result.id){waiting='';notify('Run did not start. Check the server log.')}},30000)}
-    notify(result.id?'Starting run…':'Saved locally')
+    notify(result.id?'Starting run…':result.url?'Draft PR created':'Saved locally')
     await sync()
   }catch(error){$('#error').textContent=error.message}
   finally{busy=false;e.submitter.disabled=false}
@@ -287,15 +345,19 @@ async function sync(){
         location.hash='runs/'+waiting
         waiting=''
       }
-      if(!dialog.open){render();lastData=text}
+      if(!dialog.open){if(page!=='branch'||!$('#inspect'))render();lastData=text}
     } else if(run && page==='overview' && status(run)==='No signal' && $('.hero .green'))render()
   }catch{$('#offline').hidden=false}
   finally{loading=false}
 }
 window.onhashchange=()=>{filter=location.hash.startsWith('#runs/')?'allEvents':'all';dialog.close();render();window.scrollTo(0,0)}
-setInterval(()=>{if($('#timer') && status(run)==='Running')$('#timer').textContent=elapsed(Date.now()-run.started)},1000)
+setInterval(()=>{
+  if(page==='crew')tickCrew(main,pickCrew(db.crews,location.hash.split('/')[1],Date.now()),Date.now())
+  else if(page==='reports' && !location.hash.split('/')[1])tickMorning(main,pickCrew(db.crews,null,Date.now()),Date.now())
+  else if($('#timer') && status(run)==='Running')$('#timer').textContent=elapsed(Date.now()-run.started)
+},1000)
 setInterval(sync,3000)
-sync()
+queueMicrotask(sync)
 
 function openBasket(r) {
   const witness=last(r,'challenge','rejected')?.data.witness
@@ -313,17 +375,93 @@ function openBasket(r) {
       $('#quotes').textContent='Enter $0–100 and a whole weight from 0 to 20.'
       return
     }
-    try{
-      const body={id:r.id,subtotal:Math.round(fields[0].valueAsNumber*100),weight:fields[1].valueAsNumber,member:$('#member').checked,express:$('#express').checked}
-      const res=await fetch('/api/basket',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
-      const prices=await res.json()
-      if(!res.ok)throw Error()
-      if(ticket!==seq || !$('#quotes'))return
-      $('#quotes').innerHTML=[['original','Original'],['rejected','Rejected patch'],['candidate','Candidate']].filter(([key])=>prices[key]!=null).map(([k,label])=>
-        '<div>'+label+'<b class="'+(prices[k]!==prices.original?'red':k==='candidate'?'mint':'')+'">$'+prices[k].toFixed(2)+'</b></div>').join('')
-    }catch{if($('#quotes'))$('#quotes').textContent='Could not compare these prices.'}
+    const body={id:r.id,subtotal:Math.round(fields[0].valueAsNumber*100),weight:fields[1].valueAsNumber,member:$('#member').checked,express:$('#express').checked}
+    const res=await fetch('/api/basket',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
+    const prices=await res.json()
+    if(!res.ok)throw Error()
+    if(ticket!==seq || !$('#quotes'))return
+    $('#quotes').innerHTML=[['original','Original'],['rejected','Rejected patch'],['candidate','Candidate']].filter(([key])=>prices[key]!=null).map(([k,label])=>
+      '<div>'+label+'<b class="'+(prices[k]!==prices.original?'red':k==='candidate'?'mint':'')+'">$'+prices[k].toFixed(2)+'</b></div>').join('')
   }
-  $('#basket').oninput=compare
-  dialog.querySelectorAll('[data-price]').forEach(b=>b.onclick=()=>{$('#amount').value=b.dataset.price;compare()})
-  compare()
+  const update=()=>compare().catch(()=>{if($('#quotes'))$('#quotes').textContent='Could not compare these prices.'})
+  $('#basket').oninput=update
+  dialog.querySelectorAll('[data-price]').forEach(b=>b.onclick=()=>{$('#amount').value=b.dataset.price;void update()})
+  void update()
+}
+
+const external = (label, url) => '<a class="text" target="_blank" rel="noreferrer" href="'+esc(url)+'">'+esc(label)+icon('external',14)+'</a>'
+async function toolsPage(){
+  main.innerHTML=header('Tools & repositories')+'<div class="columns"><section class="panel detail"><h2>Inspect a GitHub repository</h2><p>Choose a public project. TNM reads the default branch without checking out or executing its code.</p>'+
+    '<form id="inspect"><label>GitHub URL or owner/repository<input name="repo" required value="Nishannt-X/TNM.ai"></label><button class="primary">Inspect repository</button></form><div id="result" aria-live="polite"></div></section>'+
+    '<section class="panel detail" id="connections"><h2>Your tools</h2><p>Checking local installations and SonarQube…</p></section></div>'
+  const panel=$('#connections')
+  $('#inspect').onsubmit=inspectProject
+  try{
+    const res=await fetch('/api/tools')
+    if(!res.ok)throw Error()
+    const {tirion,omega,key,gate}=await res.json()
+    panel.innerHTML='<h2>Your tools</h2><h3>Tirion</h3><p><span id="tirion-version"></span><br>Writes proposed repairs. Open Terminal and run <code>tirion command-center</code> to see recent coding sessions.</p>'+
+      external('Tirion guide','https://www.tirioncode.com/reference/sessions/command-center/')+
+      '<hr><h3>Omega</h3><p>Core <span id="omega-version"></span> · Coordinates the agents and records checkpoints. See each step in Runs.</p>'+
+      link('runs','Open runs '+icon('arrow'),'text')+
+      '<hr><h3>SonarQube Cloud</h3><p>Checks code quality in GitHub Actions. <span id="sonar-status"></span></p>'+
+      '<a class="text" id="sonar-project" target="_blank" rel="noreferrer"></a>'+
+      '<hr>'+external('View GitHub checks','https://github.com/Nishannt-X/TNM.ai/actions')
+    renderToolStatus(panel,{tirion,omega,key,gate})
+  }catch{panel.textContent='Could not check tools. Reload to retry.'}
+}
+async function repoPost(action,data){
+  const res=await fetch('/api/'+action,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)})
+  const value=await res.json()
+  if(!res.ok)throw Error(value.error)
+  return value
+}
+async function inspectProject(event){
+  event.preventDefault()
+  const form=event.target
+  const repo=String(new FormData(form).get('repo')).trim().replace(/^https:\/\/github\.com\//i,'').replace(/\/$/,'').replace(/\.git$/,'')
+  const result=$('#result')
+  form.querySelector('button').disabled=true
+  result.textContent='Reading the default branch…'
+  try{
+    const info=await repoPost('inspect',{repo})
+    const fact=(name,value)=>'<div class="fact">'+name+'<strong>'+esc(value)+'</strong></div>'
+    result.innerHTML='<h3>'+esc(info.repo)+'</h3>'+fact('Revision',info.branch+' · '+info.sha.slice(0,8))+
+      fact('Primary language',info.language??'Unknown')+fact('Open issues',info.issues)+fact('Pull requests',info.openPRs)+
+      fact('JS / TS files',info.files.length+(info.truncated?' (partial)':''))+
+      external('View pinned source','https://github.com/'+info.repo+'/tree/'+info.sha)+
+      (info.files.length?'<p>Select a file up to 32 KiB to check for nested conditional returns.</p><form id="scan"><select aria-label="Source file">'+
+        info.files.map(file=>'<option '+(file==='sample/pricing.js'?'selected':'')+'>'+esc(file)+'</option>').join('')+
+        '</select><button class="primary">Analyze file</button></form><div id="findings"></div>':'<p>No eligible JavaScript or TypeScript files found.</p>')
+    const scan=result.querySelector('#scan')
+    if(scan)scan.onsubmit=async e=>{
+      e.preventDefault()
+      const path=scan.querySelector('select').value
+      const target={repo,sha:info.sha,path}
+      const out=result.querySelector('#findings')
+      out.textContent='Checking the syntax tree…'
+      scan.querySelector('button').disabled=true
+      try{
+        const {findings}=await repoPost('analyze',target)
+        out.innerHTML=findings.length?'<p>Local analysis · Select a return to send only that statement to Tirion. Omega compares every branch and return expression. Review the resulting file and run its tests before use.</p>':'<p>No supported nested returns found in '+esc(path)+'.</p>'
+        for(const f of findings){
+          const item=document.createElement('section')
+          item.innerHTML='<h3>Line '+f.line+'</h3><pre>'+esc(f.text)+'</pre><button class="button">Send to Tirion</button><div></div>'
+          const button=item.querySelector('button'), answer=item.querySelector('div')
+          button.onclick=async()=>{
+            button.disabled=true
+            answer.textContent='Omega is checking the proposed repair…'
+            try{
+              const proposal=await repoPost('propose',{...target,line:f.line,confirm:true})
+              answer.innerHTML='<h3>Branch structure matched</h3><pre class="new">'+esc(proposal.after)+'</pre><button class="button">Download proposed file</button>'
+              answer.querySelector('button').onclick=()=>download(path.split('/').at(-1),proposal.candidate)
+            }catch(error){answer.textContent=error.message;button.disabled=false}
+          }
+          out.append(item)
+        }
+      }catch(error){out.textContent=error.message}
+      finally{scan.querySelector('button').disabled=false}
+    }
+  }catch(error){result.textContent=error.message}
+  finally{form.querySelector('button').disabled=false}
 }
