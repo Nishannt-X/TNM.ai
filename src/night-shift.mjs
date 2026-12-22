@@ -235,7 +235,7 @@ async function snapshot(dir, sha) {
 
 async function runSuite(baseDir) {
   try {
-    const { stdout } = await exec(process.execPath, ['--test', 'test/*.test.mjs'], { cwd: baseDir, env: { PATH: '/usr/bin:/bin', HOME: baseDir }, timeout: 240000, maxBuffer: 4 << 20 })
+    const { stdout } = await exec(process.execPath, ['--test', '--test-reporter=tap', 'test/*.test.mjs'], { cwd: baseDir, env: { PATH: '/usr/bin:/bin', HOME: baseDir }, timeout: 240000, maxBuffer: 4 << 20 })
     const pass = /# pass (\d+)/.exec(stdout)?.[1]
     return { ok: true, pass: Number(pass ?? 0), fail: 0 }
   } catch (error) {
