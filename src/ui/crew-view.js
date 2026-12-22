@@ -1,5 +1,6 @@
 // Night Shift view. Builds DOM nodes with createElement/textContent only: run data is never parsed as HTML.
 import { agentCards, feed, handoffCounts, handoffRows, heroStats, morningKpis, morningProblems, morningStatus, morningVerdict, omegaFacts, parseMarkdown, pickCrew, proofRows, pulse, queueView, routeRows, routerTotals, compact, money, shiftClock, stamp, when } from './crew-format.js'
+import { renderNightMorning, renderNightPage, tickNight } from './night-view.js'
 
 const SVG = 'http://www.w3.org/2000/svg'
 
@@ -20,7 +21,12 @@ const silhouettes = {
   sentinel: ['000111000', '011111110', '111111111', '110111011', '110111011', '111111111', '111111111', '101010101'],
   sonar: ['000010000', '000111000', '011111110', '111111111', '100111001', '100111001', '011111110', '010000010'],
   mutation: ['100000001', '011111110', '111111111', '101101101', '111111111', '011111110', '010101010', '100000001'],
-  patrol: ['010000010', '011111110', '111111111', '100110011', '100110011', '111111111', '001111100', '010000010']
+  patrol: ['010000010', '011111110', '111111111', '100110011', '100110011', '111111111', '001111100', '010000010'],
+  // Night crew, version 2: a hard hat, a scope, a wrench and a pair of glasses.
+  builder: ['001111100', '011111110', '111111111', '011111110', '110111011', '111111111', '011111110', '011000110'],
+  hunter: ['000111000', '001000100', '011111110', '111010111', '111000111', '111010111', '011111110', '010000010'],
+  fixer: ['110000011', '111111111', '011111110', '011010110', '011111110', '001111100', '011111110', '110000011'],
+  reviewer: ['011111110', '111111111', '110111011', '101000101', '111111111', '011111110', '001010100', '011000110']
 }
 
 export function robot(doc, id) {
@@ -163,7 +169,7 @@ export function renderQueue(doc, queue, { runId = null, title = 'Morning review 
 }
 
 // The current run is always visible; every other run sits in a closed native <details>.
-function picker(doc, crews, crew) {
+export function picker(doc, crews, crew) {
   if (crews.length < 2) return null
   const link = c => h(doc, 'a', { href: '#crew/' + c.id, 'aria-current': c.id === crew.id ? 'page' : null, text: c.name })
   const past = crews.filter(c => c.id !== crew.id)
@@ -178,6 +184,7 @@ export function renderCrewPage(doc, { crews, id = null, queue = [], now = Date.n
   const crew = pickCrew(crews, id, now)
   if (!crew) return h(doc, 'section', { class: 'panel detail' }, h(doc, 'h2', { text: 'No night shift yet' }),
     h(doc, 'p', { text: 'Start one with: node src/night-shift.mjs RUN_NAME --hours 6' }))
+  if (crew.version === 2) return renderNightPage(doc, { crews, crew, now })
   return h(doc, 'div', { class: 'crewPage', 'data-crew': crew.id },
     picker(doc, crews, crew),
     hero(doc, crew, queue, now),
@@ -248,6 +255,7 @@ export function renderMorningPage(doc, { crews, id = null, queue = [], now = Dat
   const crew = pickCrew(crews, id, now)
   if (!crew) return h(doc, 'div', { class: 'morningPage' }, h(doc, 'section', { class: 'panel detail' }, h(doc, 'h2', { text: 'No night shift yet' }),
     h(doc, 'p', { text: 'Start one with: node src/night-shift.mjs RUN_NAME --hours 6' })))
+  if (crew.version === 2) return renderNightMorning(doc, { crews, crew, now })
   return h(doc, 'div', { class: 'morningPage', 'data-crew': crew.id },
     morningHeader(doc, crew, now),
     kpiTiles(doc, crew),
@@ -261,6 +269,7 @@ export function renderMorningPage(doc, { crews, id = null, queue = [], now = Dat
 
 // Keeps "Running · 1:48:00 left" honest between server updates.
 export function tickMorning(root, crew, now) {
+  if (crew?.version === 2) return tickNight(root, crew, now)
   const node = crew && root.querySelector('#morningStatus')
   if (!node) return
   const status = morningStatus(crew, now)
@@ -272,6 +281,7 @@ export function tickMorning(root, crew, now) {
 // Once a second: advance the clock and pulse without rebuilding the page.
 export function tickCrew(root, crew, now) {
   if (!crew) return
+  if (crew.version === 2) return tickNight(root, crew, now)
   const time = shiftClock(crew, now)
   const signal = pulse(crew, now)
   const set = (sel, value) => { const node = root.querySelector(sel); if (node) node.textContent = value }

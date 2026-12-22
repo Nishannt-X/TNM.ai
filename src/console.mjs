@@ -28,6 +28,7 @@ const assets = new Map([
   ['/', ['index.html', 'text/html']], ['/app.js', ['app.js', 'text/javascript']],
   ['/tool-status.js', ['tool-status.js', 'text/javascript']],
   ['/crew-format.js', ['crew-format.js', 'text/javascript']], ['/crew-view.js', ['crew-view.js', 'text/javascript']],
+  ['/night-format.js', ['night-format.js', 'text/javascript']], ['/night-view.js', ['night-view.js', 'text/javascript']],
   ['/sky.js', ['sky.js', 'text/javascript']], ['/style.css', ['style.css', 'text/css']]
 ])
 const stat = path => lstatSync(path, { throwIfNoEntry: false })
@@ -216,10 +217,144 @@ function busSummary(value) {
   }
 }
 
+// ---------- Night crew, version 2: every field is copied through an allow-list with a size or range ----------
+const nightAgents = ['scout', 'builder', 'hunter', 'fixer', 'sonar', 'mutation', 'reviewer', 'sentinel']
+const nightRoles = new Set([...nightAgents, 'shift', 'tirion', 'release', 'bus', 'job', 'omega', 'report', 'work', 'check', 'review'])
+const nightBugStatuses = ['noticed', 'found', 'fixed', 'dismissed']
+const nightMetricKeys = ['tests', 'coverage', 'mutationScore', 'sonarIssues', 'features', 'modules']
+const nightStatKeys = ['tirionCalls', 'inputTokens', 'outputTokens', 'costUsd', 'waits', 'waitedMin', 'restarts', 'omegaCheckpoints', 'omegaResumes', 'heartbeats', 'maxGapMs']
+const nightEventNumbers = ['index', 'step', 'round', 'attempt', 'pass', 'fail', 'tests', 'coverage', 'mutationScore', 'killed', 'total', 'score', 'ms',
+  'inputTokens', 'outputTokens', 'costUsd', 'gapMs', 'boot', 'boots', 'cycle', 'cycles', 'hours', 'waitMs', 'waitMin', 'waitedMin', 'remainingMin',
+  'findings', 'issues', 'open', 'files', 'added', 'deleted', 'lines', 'count', 'planned', 'number', 'mutants', 'survivors', 'restarts', 'waits']
+const nightEventText = { id: 40, jobId: 40, kind: 20, agent: 20, title: 120, module: 80, file: 160, reason: 240, message: 160, stage: 40, verdict: 40,
+  risk: 20, notes: 240, proof: 160, summary: 240, commit: 40, sha: 40, status: 20, type: 40, gate: 20, conclusion: 20, role: 40, model: 80,
+  route: 80, expected: 160, actual: 160, name: 80, signal: 20, mode: 20, state: 20, branch: 80 }
+const nightEventFlags = ['ok', 'retry', 'clean', 'held', 'passed', 'accepted', 'fixed']
+const nightEventTimes = ['until', 'parkedUntil', 'retryAfter', 'resumeAt']
+const githubUrl = value => typeof value === 'string' && value.length <= 200 && !value.includes('..') &&
+  /^https:\/\/github\.com\/[\w./-]{1,160}$/.test(value) ? value : null
+const commitOf = value => typeof value === 'string' && /^[0-9a-f]{7,40}$/.test(value) ? value : null
+const agentOf = value => nightAgents.includes(value) ? value : null
+const measure = value => Number.isFinite(value) ? value : null
+
+function nightRef(value, keys) {
+  if (!object(value)) return null
+  const out = {}
+  for (const [key, size] of keys) if (typeof value[key] === 'string') out[key] = value[key].slice(0, size)
+  return out
+}
+
+function nightData(data) {
+  const out = {}
+  for (const key of nightEventNumbers) if (Number.isFinite(data[key])) out[key] = data[key]
+  for (const key of nightEventFlags) if (typeof data[key] === 'boolean') out[key] = data[key]
+  for (const [key, size] of Object.entries(nightEventText)) if (typeof data[key] === 'string') out[key] = data[key].slice(0, size)
+  for (const key of nightEventTimes) if (instant(data[key])) out[key] = data[key]
+  const job = nightRef(data.job, [['id', 40], ['kind', 20], ['agent', 20], ['title', 120]])
+  if (job) out.job = job
+  else if (typeof data.job === 'string') out.job = data.job.slice(0, 120)
+  const bug = nightRef(data.bug, [['id', 40], ['title', 120], ['module', 80], ['expected', 160], ['actual', 160]])
+  if (bug) out.bug = bug
+  else if (typeof data.bug === 'string') out.bug = data.bug.slice(0, 120)
+  return out
+}
+
+// The longest stretch between any two log lines, heartbeats included, inside the window that was read.
+function nightTail(text) {
+  const timeline = []
+  let lastHeartbeat = null
+  let previous = null
+  let silenceMs = null
+  for (const line of (text ?? '').split('\n')) {
+    const { at, role, event, data = {} } = parse(line) ?? {}
+    if (!instant(at) || !nightRoles.has(role) || typeof event !== 'string' || !/^\w{1,40}$/.test(event) || !object(data)) continue
+    const time = Date.parse(at)
+    if (previous !== null && time - previous > (silenceMs ?? 0)) silenceMs = time - previous
+    previous = Math.max(previous ?? time, time)
+    if (event === 'heartbeat') lastHeartbeat = at
+    else if (event !== 'after_superstep') timeline.push({ at, role, event, data: nightData(data) })
+  }
+  return { timeline: timeline.slice(-60), lastHeartbeat, silenceMs }
+}
+
+function nightJob(job) {
+  if (!object(job) || !validId(job.id)) return null
+  const review = object(job.review) && typeof job.review.verdict === 'string'
+    ? { verdict: job.review.verdict.slice(0, 40), risk: clip(job.review.risk, 20), notes: clip(job.review.notes, 300) } : null
+  return {
+    id: job.id, kind: clip(job.kind, 20), agent: agentOf(job.agent), title: clip(job.title, 120), status: clip(job.status, 12),
+    proof: clip(job.proof, 160), summary: clip(job.summary, 240), reason: clip(job.reason, 240), rounds: whole(job.rounds),
+    attempt: whole(job.attempt), killed: measure(job.killed), findings: measure(job.findings), commit: commitOf(job.commit),
+    startedAt: whole(job.startedAt), endedAt: whole(job.endedAt), review
+  }
+}
+
+function nightBug(bug) {
+  if (!object(bug) || !nightBugStatuses.includes(bug.status)) return null
+  const items = (Array.isArray(bug.items) ? bug.items : []).filter(object).slice(0, 6)
+    .map(item => ({ title: clip(item.title, 160), expected: clip(item.expected, 160), actual: clip(item.actual, 160) }))
+  return {
+    id: clip(bug.id, 40), title: clip(bug.title, 160), module: clip(bug.module, 80), status: bug.status, expected: clip(bug.expected, 160),
+    actual: clip(bug.actual, 160), foundBy: agentOf(bug.foundBy), commit: commitOf(bug.commit), items
+  }
+}
+
+function nightAgent(agent) {
+  if (!object(agent) || !agentOf(agent.id)) return null
+  return {
+    id: agent.id, name: clip(agent.name, 40), does: clip(agent.does, 120), status: ['working', 'idle', 'waiting'].includes(agent.status) ? agent.status : 'idle',
+    doing: clip(agent.doing, 160), accepted: number(agent.accepted), held: number(agent.held), tried: number(agent.tried), metric: clip(agent.metric, 60)
+  }
+}
+
+function nightMetrics(value) {
+  const source = object(value) ? value : {}
+  return { ...Object.fromEntries(nightMetricKeys.map(key => [key, measure(source[key])])), gate: clip(source.gate, 20) }
+}
+
+function nightSnapshot(crew, id, dir) {
+  const stats = object(crew.stats) ? crew.stats : {}
+  const current = object(crew.current) ? crew.current : null
+  const tail = nightTail(readSlice(join(dir, 'night-shift.jsonl'), 256 * 1024, true)?.text)
+  const report = readSlice(join(dir, 'morning-report.md'), 32 * 1024)
+  const digest = readSlice(join(dir, 'morning-digest.txt'), 4096)
+  const url = object(crew.pr) ? githubUrl(crew.pr.url) : null
+  const agents = []
+  for (const item of Array.isArray(crew.agents) ? crew.agents : []) {
+    const agent = nightAgent(item)
+    if (agent && !agents.some(known => known.id === agent.id)) agents.push(agent)
+  }
+  return {
+    version: 2,
+    id,
+    name: clip(crew.name, 80) || id,
+    target: clip(crew.target, 60),
+    started: crew.started,
+    deadline: whole(crew.deadline),
+    ended: whole(crew.ended),
+    updated: whole(crew.updated),
+    cycle: whole(crew.cycle) ?? 0,
+    branch: clip(crew.branch, 80),
+    pr: url ? { number: whole(crew.pr.number), url } : null,
+    headSha: commitOf(crew.headSha),
+    current: current ? { jobId: clip(current.jobId, 80), agent: agentOf(current.agent), title: clip(current.title, 120), step: clip(current.step, 20), since: whole(current.since) } : null,
+    agents,
+    before: nightMetrics(crew.before),
+    now: nightMetrics(crew.now),
+    jobs: (Array.isArray(crew.jobs) ? crew.jobs : []).slice(-120).map(nightJob).filter(Boolean),
+    bugs: (Array.isArray(crew.bugs) ? crew.bugs : []).slice(-60).map(nightBug).filter(Boolean),
+    stats: Object.fromEntries(nightStatKeys.map(key => [key, number(stats[key])])),
+    ...tail,
+    report: report ? report.text + (report.truncated ? '\n\n_Report truncated. Read the full file locally._\n' : '') : null,
+    digest: digest?.text ?? null
+  }
+}
+
 function crewSnapshot(root, id) {
   const dir = join(root, id)
-  const crew = parse(read(join(dir, 'crew.json'), 256 * 1024))
+  const crew = parse(read(join(dir, 'crew.json'), 1024 * 1024))
   if (!object(crew) || !Number.isSafeInteger(crew.started)) return null
+  if (crew.version === 2) return nightSnapshot(crew, id, dir)
   const stats = object(crew.stats) ? crew.stats : {}
   const router = object(crew.router) ? crew.router : {}
   const usage = object(router.usage) ? router.usage : {}
@@ -483,6 +618,20 @@ export function createConsole(cwd = project, start = launch, {
     return queue.sort((a, b) => b.createdAt.localeCompare(a.createdAt))
   }
 
+  // One accepted patch per job. Every path part is a plain directory (no links) and the file is a bounded regular file.
+  function patchFor(query) {
+    const runs = query.getAll('run')
+    const jobs = query.getAll('job')
+    requireThat(runs.length === 1 && jobs.length === 1 && validId(runs[0]) && validId(jobs[0]), 400, 'Invalid run or job')
+    const [run] = runs
+    const [job] = jobs
+    const jobDir = join(root, run, 'jobs', job)
+    requireThat(directory(root) && directory(join(root, run)) && directory(join(root, run, 'jobs')) && directory(jobDir), 404, 'Not found')
+    const patch = read(join(jobDir, 'accepted.patch'), 256 * 1024)
+    requireThat(patch !== null, 404, 'Not found')
+    return { patch }
+  }
+
   function state() {
     const runs = []
     const crews = []
@@ -615,6 +764,7 @@ export function createConsole(cwd = project, start = launch, {
       if (req.method === 'GET') {
         if (path === '/api/tools') return res.end(JSON.stringify(await connections()))
         if (path === '/api/state') return res.end(JSON.stringify(state()))
+        if (path.startsWith('/api/patch?')) return res.end(JSON.stringify(patchFor(new URLSearchParams(path.slice(11)))))
         const asset = assets.get(path)
         requireThat(asset, 404, 'Not found')
         const ui = join(cwd, 'src', 'ui')

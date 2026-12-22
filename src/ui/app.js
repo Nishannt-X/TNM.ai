@@ -287,6 +287,13 @@ document.addEventListener('click',e=>{
     if(c && a==='crewreport')download(c.id+'-morning-report.md',c.report??'')
     if(c && a==='copydigest')navigator.clipboard.writeText(c.digest??'').then(()=>notify('Digest copied'),()=>notify('Copy failed. Select the text instead.'))
   }
+  if(a==='nightpatch'){
+    const b=e.target.closest('[data-do]')
+    fetch('/api/patch?run='+encodeURIComponent(b.dataset.run)+'&job='+encodeURIComponent(b.dataset.job)).then(async r=>{const j=await r.json();if(!r.ok)throw Error(j.error);return j}).then(({patch})=>{
+      modal(b.dataset.title,'')
+      dialog.querySelector('#error').before(h(document,'pre',{class:'new',text:patch||'This change has no patch text.'}),h(document,'p',{text:'Nothing is merged until you merge the draft PR on GitHub.'}))
+    }).catch(err=>notify(err.message||'Could not load the change'))
+  }
   if(a.startsWith('qdiff')) {
     const item=(db.queue??[])[Number(a.slice(5))]
     if(item){
