@@ -191,7 +191,7 @@ test('agentArgs builds the Tirion command line for edit and read modes', () => {
   const route = { args: ['--build-base-model', 'm'] }
   assert.deepEqual(agentArgs('P', route, 'edit'), [
     '--prompt', 'P', '--no-subagents', '--ephemeral', '--access', 'workspace', '--shell-sandbox', 'required',
-    '--prompt-permission-mode', 'auto-approve-ask', '--max-model-requests', '45', '--build-base-model', 'm'
+    '--prompt-permission-mode', 'fail-on-ask', '--max-model-requests', '45', '--build-base-model', 'm'
   ])
   const read = agentArgs('P', route, 'read')
   assert.deepEqual(read.slice(-6), ['--deny-tool', 'Edit', '--deny-tool', 'Bash', '--build-base-model', 'm'])

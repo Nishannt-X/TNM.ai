@@ -599,3 +599,24 @@ test('verifyJob checks that the hunter tests exist for a bugfix', async t => {
   assert.equal(missing.ok, false)
   assert.match(missing.output, /test\/shop-bug-gone\.test\.mjs/)
 })
+
+test('a contract must be one new test that fails on the code from before the fix, and is then protected', async t => {
+  const app = shopApp(t)
+  const unfixedDir = temp(t)
+  write(unfixedDir, 'shop/cart.mjs', CART.replace('total >= 50', 'total > 50'))
+  const file = 'test/shop-contract-limits.test.mjs'
+  const guard = body => `import { test } from 'node:test'\nimport assert from 'node:assert/strict'\nimport { shipping } from '../shop/cart.mjs'\ntest('limits are inclusive', () => { ${body} })\n`
+  const judge = async (edit, kind = 'contract', from = app) => verifyJob({ job: { kind, module: 'shop/cart.mjs', data: { unfixedDir } }, from, patch: (await patchOf(t, from, edit)).patch })
+  const good = await judge(dir => write(dir, file, guard("assert.equal(shipping(50), 0, 'rule broken at 50')")))
+  assert.equal(good.ok, true, good.output)
+  assert.match(good.proof, /1 of its 1 tests fail on the code from before the fix/)
+  const blind = await judge(dir => write(dir, file, guard("assert.equal(shipping(60), 0, 'x')")))
+  assert.equal(blind.stage, 'proof')
+  assert.match(blind.output, /would not have caught/)
+  const wide = await judge(dir => { write(dir, file, guard("assert.equal(shipping(50), 0, 'x')")); write(dir, 'shop/cart.mjs', CART + '\n') })
+  assert.equal(wide.stage, 'scope')
+  const guarded = shopApp(t)
+  write(guarded, file, guard("assert.equal(shipping(50), 0, 'x')"))
+  const weakened = await judge(dir => write(dir, file, guard("assert.ok(true, 'x')")), 'bugfix', guarded)
+  assert.match(weakened.output, /a person approved and must not change/)
+})

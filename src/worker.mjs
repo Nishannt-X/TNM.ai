@@ -140,7 +140,7 @@ const AGENT_TIMEOUT_MS = 12 * 60 * 1000
 export function agentArgs(prompt, route, mode = 'edit') {
   return [
     '--prompt', prompt, '--no-subagents', '--ephemeral', '--access', 'workspace', '--shell-sandbox', 'required',
-    '--prompt-permission-mode', 'auto-approve-ask', '--max-model-requests', '45',
+    '--prompt-permission-mode', 'fail-on-ask', '--max-model-requests', '45',
     ...(mode === 'read' ? ['--deny-tool', 'Edit', '--deny-tool', 'Bash'] : []),
     ...route.args
   ]

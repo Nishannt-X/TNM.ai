@@ -4,6 +4,7 @@ import { homedir, tmpdir } from 'node:os'
 import { dirname, join, posix } from 'node:path'
 import { generateMutants } from './testgap.mjs'
 import { addsSuppression, isCommentOnlyChange, stripComments } from './triage.mjs'
+import { CONTRACT_TEST } from './contracts.mjs'
 import { applyToCopy, readPatch } from './workspace.mjs'
 
 // Independent checks for the strong crew. Agents never grade their own work: these functions run the
@@ -437,6 +438,7 @@ function checkScope(job, files) {
   for (const file of files) {
     if (PROTECTED.has(file.path)) problems.push(`${file.path} is part of the contract and must not change`)
     else if (!SHOP_FILE.test(file.path) && !TEST_FILE.test(file.path)) problems.push(`${file.path} is outside the allowed files (only shop/*.mjs and test/shop-*.test.mjs may change)`)
+    else if (CONTRACT_TEST.test(file.path) && !(kind === 'contract' && file.status === 'added')) problems.push(`${file.path} is a contract a person approved and must not change`)
     else if (file.status === 'deleted' && SHOP_FILE.test(file.path)) problems.push(`${file.path} was deleted; shop modules may not be removed`)
   }
   const changed = files.reduce((sum, file) => sum + file.added + file.deleted, 0)
@@ -446,6 +448,9 @@ function checkScope(job, files) {
   if (removedTestLines > MAX_REMOVED_TEST_LINES) problems.push(`${removedTestLines} existing test lines were removed; the limit is ${MAX_REMOVED_TEST_LINES}`)
   if (kind === 'bughunt' && !files.every(file => BUG_TEST_FILE.test(file.path) && file.status === 'added')) {
     problems.push('A bug hunt may only add new files named test/shop-bug-<module>.test.mjs')
+  }
+  if (kind === 'contract' && !(files.length === 1 && files[0].status === 'added' && CONTRACT_TEST.test(files[0].path))) {
+    problems.push('A contract is exactly one new file named test/shop-contract-<topic>.test.mjs')
   }
   if (kind === 'tests' && !files.every(file => TEST_FILE.test(file.path))) problems.push('A mutation job may only change test/shop-*.test.mjs files')
   if (kind === 'feature') {
@@ -517,6 +522,24 @@ async function proveHunt(files, copy, timeoutMs) {
   return { ok: false, proof: '', output: `${why}\n${describeFailures(run.output, { cwd: copy })}` }
 }
 
+// A contract must really guard: its test passes today, and fails by assertion on the code from before the fix.
+async function proveContract(job, files, copy, timeoutMs) {
+  const old = mkdtempSync(join(dirname(copy), 'unfixed-'))
+  try {
+    copyTree(copy, old)
+    cpSync(join(job.data.unfixedDir, 'shop'), join(old, 'shop'), { recursive: true })
+    const run = await runNode(['--test', '--test-reporter=tap', files[0].path], { cwd: old, timeoutMs })
+    const { failures, pass } = parseTap(run.output)
+    const caught = failures.filter(f => f.code === 'ERR_ASSERTION')
+    if (caught.length && !run.timedOut) {
+      return { ok: true, proof: `${caught.length} of its ${caught.length + (failures.length - caught.length) + pass} tests fail on the code from before the fix, and all pass now`, output: describeFailures(run.output, { cwd: old }) }
+    }
+    return { ok: false, proof: '', output: 'The contract test also passes on the code from before the fix, or fails there without an assertion, so it would not have caught this bug. Assert the general rule on inputs like the ones in the bug.\n' + (run.ok ? '' : describeFailures(run.output, { cwd: old })) }
+  } finally {
+    rmSync(old, { recursive: true, force: true })
+  }
+}
+
 /**
  * Judge a patch with the contract's checks, in order: scope, suppression, safety, suite, proof. Never throws.
  * @param {{ job: any, from: string, patch: string, files?: Array<{ path: string, added: number, deleted: number, status: string }>, modulesDir?: string, scratch?: string, timeoutMs?: number, mutationTimeoutMs?: number }} input
@@ -563,6 +586,7 @@ export async function verifyJob({ job, from, patch, files, modulesDir, scratch, 
     if (job.kind === 'feature') proved = await proveFeature(list, copy, options)
     else if (job.kind === 'tests') proved = await proveMutation(job, copy, options)
     else if (job.kind === 'bughunt') proved = await proveHunt(list, copy, timeoutMs)
+    else if (job.kind === 'contract') proved = await proveContract(job, list, copy, timeoutMs)
     else if (job.kind === 'bugfix') {
       const missing = (job.files ?? []).filter(file => BUG_TEST_FILE.test(file) && !existsSync(join(copy, file)))
       proved = missing.length
