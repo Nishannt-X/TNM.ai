@@ -152,13 +152,6 @@ h2{font-size:16px}.button,.primary{padding-inline:12px}.listRow{gap:8px}.listRow
 [data-theme=light] .rose{color:#b4306a}[data-theme=light] .gold{color:#8a5a00}
 .crewPage{display:grid;gap:22px}
 .crewPage>.columns{margin-top:0}
-.crewPicker{display:flex;gap:8px;flex-wrap:wrap;height:auto}
-.crewPicker a{height:auto;padding:6px 12px;border:1px solid var(--line);border-radius:30px;font:12px var(--mono);color:var(--dim)}
-.crewPicker a[aria-current]{color:var(--ink);border-color:var(--accent);background:color-mix(in srgb,var(--accent) 12%,transparent)}
-.crewPicker a:after{display:none}
-.pastRuns{flex-basis:100%}
-.pastRuns summary{cursor:pointer;width:max-content;font:12px var(--mono);color:var(--dim)}
-.pastList{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
 .crewHero .heroText{padding:30px 38px 32px}
 .crewHero h2{margin:10px 0 8px}
 .pulse{display:inline-flex;align-items:center;gap:8px;padding:4px 12px 4px 10px;border-radius:30px;background:#15152c88;border:1px solid #ffffff2b;font-size:12px;letter-spacing:.3px;text-transform:uppercase}
@@ -468,3 +461,48 @@ a.nodePr{color:var(--accent);text-decoration:underline}
 .ruleWhy b,.ruleProof b{color:var(--accent)}
 .nightMorning .ruleNote{padding-inline:16px}
 @media(max-width:760px){.ruleNote,.resultsDoes,.chartBody,.nightResults .empty{padding-inline:16px}}
+/* Four tabs, History and the older shift banner */
+.olderBanner{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 16px;padding:10px 16px;border:1px solid color-mix(in srgb,var(--warn) 55%,var(--line));border-radius:12px;background:color-mix(in srgb,var(--warn) 10%,var(--panel));font-size:14px}
+.olderBanner a{min-height:24px;color:var(--accent);font-weight:550;text-decoration:underline;text-underline-offset:3px}
+.historyPage,.contractsPage,.ruleSections{display:grid;gap:22px;min-width:0}
+.historyPage .heading,.contractsPage .heading{margin-bottom:0}
+.historyHead,.historyRow{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr) minmax(0,.6fr) minmax(0,1fr) minmax(0,1.6fr);gap:12px;align-items:center;padding:14px 24px}
+.historyHead{font-size:12px;font-weight:550;color:var(--muted);border-bottom:1px solid var(--line)}
+.historyRows{list-style:none;margin:0;padding:0}
+.historyRows li+li .historyRow{border-top:1px solid var(--line)}
+.historyRow{width:100%;min-height:62px}
+.historyRow:hover{background:var(--hover)}
+.hMain{display:flex;flex-direction:column;align-items:flex-start;gap:2px;min-width:0}
+.hName{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hMain .hType{font-size:12px;color:var(--dim)}
+.historyRow .hDate,.historyRow .hLength{font-size:13px;color:var(--dim)}
+.historyRow .hStatus{justify-self:start;font-size:12px}
+.historyRow .hResults{font-size:13px;color:var(--ink);overflow-wrap:anywhere}
+.olderDrafts{margin-top:0}
+.olderDrafts .queuePanel{border:0;border-radius:0}
+.historyLab .text{width:fit-content}
+.accountMenu{list-style:none;margin:0 0 12px;padding:0;display:grid;gap:4px}
+.accountMenu a{padding:10px 12px;border-radius:10px}
+.accountMenu a:hover{background:var(--hover)}
+.accountMenu small{font-size:13px}
+.olderContracts{padding:0}
+.olderContracts summary{cursor:pointer;padding:18px 24px;font-weight:550;color:var(--ink);list-style-position:inside}
+.olderContracts[open] summary{border-bottom:1px solid var(--line)}
+.olderBody{display:grid;justify-items:start;gap:4px;padding:20px 24px 24px}
+.olderBody .panelHead{width:100%;padding:0;margin-bottom:6px}
+.olderBody h3{margin:14px 0 0}
+.olderBody p{margin:6px 0}
+@media(max-width:960px){
+.historyHead{display:none}
+.historyRow{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"main status" "date length" "results results";gap:6px 12px;padding:14px 16px}
+.hMain{grid-area:main}
+.historyRow .hDate{grid-area:date}
+.historyRow .hLength{grid-area:length;justify-self:end}
+.historyRow .hStatus{grid-area:status;justify-self:end}
+.historyRow .hResults{grid-area:results}
+}
+@media(max-width:520px){
+.olderContracts summary{padding:16px}.olderBody{padding:16px}
+.olderBanner{padding:10px 14px}
+nav{gap:14px;justify-content:space-between}
+}

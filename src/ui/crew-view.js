@@ -1,5 +1,6 @@
 // Night Shift view. Builds DOM nodes with createElement/textContent only: run data is never parsed as HTML.
 import { agentCards, feed, handoffCounts, handoffRows, heroStats, morningKpis, morningProblems, morningStatus, morningVerdict, omegaFacts, parseMarkdown, pickCrew, proofRows, pulse, queueView, routeRows, routerTotals, compact, money, shiftClock, stamp, when } from './crew-format.js'
+import { pickMorning } from './history-format.js'
 import { renderNightMorning, renderNightPage, tickNight } from './night-view.js'
 
 const SVG = 'http://www.w3.org/2000/svg'
@@ -146,9 +147,10 @@ function digestCard(doc, crew) {
     h(doc, 'p', { text: 'Paste into Slack or email. Approval never pushes or merges.' }))
 }
 
-export function renderQueue(doc, queue, { runId = null, title = 'Morning review queue', pendingOnly = false, empty = 'No drafts yet. Verified fixes and mutation-proven tests land here.' } = {}) {
+// `only` is a list of queue positions: the History page shows just the drafts left over from older shifts.
+export function renderQueue(doc, queue, { runId = null, title = 'Morning review queue', pendingOnly = false, only = null, empty = 'No drafts yet. Verified fixes and mutation-proven tests land here.' } = {}) {
   const rows = (queue ?? []).map((item, index) => ({ item, index }))
-    .filter(({ item }) => (!runId || item.runId === runId) && (!pendingOnly || item.status === 'pending_approval'))
+    .filter(({ item, index }) => (!runId || item.runId === runId) && (!pendingOnly || item.status === 'pending_approval') && (!only || only.includes(index)))
   const pending = rows.filter(({ item }) => item.status === 'pending_approval' && !item.decision).length
   const section = h(doc, 'section', { class: 'panel list queuePanel' },
     h(doc, 'div', { class: 'panelHead' }, h(doc, 'h2', { text: title }), tag(doc, pending + ' pending', pending ? 'amber' : 'green')))
@@ -170,16 +172,13 @@ export function renderQueue(doc, queue, { runId = null, title = 'Morning review 
   return section
 }
 
-// The current run is always visible; every other run sits in a closed native <details>.
-export function picker(doc, crews, crew) {
-  if (crews.length < 2) return null
-  const link = c => h(doc, 'a', { href: '#crew/' + c.id, 'aria-current': c.id === crew.id ? 'page' : null, text: c.name })
-  const past = crews.filter(c => c.id !== crew.id)
-  return h(doc, 'div', { class: 'crewPicker', role: 'navigation', 'aria-label': 'Night shifts' },
-    link(crew),
-    h(doc, 'details', { class: 'pastRuns' },
-      h(doc, 'summary', { text: 'Past runs (' + past.length + ')' }),
-      h(doc, 'div', { class: 'pastList' }, past.map(link))))
+// Night Shift shows the live or latest shift. An older one opened from History gets this slim banner with the way back.
+export function olderBanner(doc, crews, crew, now = Date.now()) {
+  const latest = pickCrew(crews, null, now)
+  if (!latest || latest.id === crew.id) return null
+  return h(doc, 'div', { class: 'olderBanner', role: 'status' },
+    h(doc, 'span', { text: 'You are viewing an older shift' }),
+    h(doc, 'a', { href: '#crew', text: 'Back to the latest' }))
 }
 
 export function renderCrewPage(doc, { crews, id = null, queue = [], now = Date.now(), selected = null }) {
@@ -188,7 +187,7 @@ export function renderCrewPage(doc, { crews, id = null, queue = [], now = Date.n
     h(doc, 'p', { text: 'Start one with: node src/night-shift.mjs RUN_NAME --hours 6' }))
   if (crew.version === 2) return renderNightPage(doc, { crews, crew, now, selected })
   return h(doc, 'div', { class: 'crewPage', 'data-crew': crew.id },
-    picker(doc, crews, crew),
+    olderBanner(doc, crews, crew, now),
     hero(doc, crew, queue, now),
     board(doc, crew),
     h(doc, 'div', { class: 'columns' }, timeline(doc, crew), h(doc, 'aside', {}, routerCard(doc, crew, now), omegaCard(doc, crew), digestCard(doc, crew))),
@@ -253,11 +252,12 @@ function fullReport(doc, crew) {
     crew.report ? renderMarkdown(doc, crew.report) : h(doc, 'p', { text: 'The supervisor writes the report after its first cycle.' }))
 }
 
+// The latest version 2 shift, or the newest shift when there is none. Older shifts live in History.
 export function renderMorningPage(doc, { crews, id = null, queue = [], now = Date.now() }) {
-  const crew = pickCrew(crews, id, now)
+  const crew = pickMorning(crews, id)
   if (!crew) return h(doc, 'div', { class: 'morningPage' }, h(doc, 'section', { class: 'panel detail' }, h(doc, 'h2', { text: 'No night shift yet' }),
     h(doc, 'p', { text: 'Start one with: node src/night-shift.mjs RUN_NAME --hours 6' })))
-  if (crew.version === 2) return renderNightMorning(doc, { crews, crew, now })
+  if (crew.version === 2) return renderNightMorning(doc, { crew, now })
   return h(doc, 'div', { class: 'morningPage', 'data-crew': crew.id },
     morningHeader(doc, crew, now),
     kpiTiles(doc, crew),

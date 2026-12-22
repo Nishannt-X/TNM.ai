@@ -1,6 +1,7 @@
 // Night Shift pages for version 2 crews. Builds DOM nodes with createElement/textContent only: run data is never parsed as HTML.
-import { pulse, stamp } from './crew-format.js'
-import { h, picker, renderMarkdown, robot } from './crew-view.js'
+import { pulse, stamp, when } from './crew-format.js'
+import { h, olderBanner, renderMarkdown, robot } from './crew-view.js'
+import { modeName } from './history-format.js'
 import {
   CONTRACT_NOTE, DASH, FLOW_SIZE, acceptedByAgent, acceptedList, agentResults, beforeNow, bugRows, contractGroups, counts, heroInfo, morningVerdict,
   nightFeed, nightStatus, notWorked, pickAgent, plural, proofFacts, resultsChart, sentBack, whenText, workflow
@@ -260,14 +261,36 @@ export function contractPanels(doc, contracts) {
   return out
 }
 
-// The Contracts page lists every rule from every night, with the same buttons for the ones still waiting.
+// The Contracts page: rules waiting for a decision, then the rules in force. Rejected rules are not listed.
 export function renderNightContracts(doc, contracts) {
   const groups = contractGroups(contracts)
-  return panel(doc, 'nightRules nightAllRules', 'Rules from the night crew', tag(doc, groups.waiting.length + ' waiting', groups.waiting.length ? 'amber' : 'green'),
-    h(doc, 'p', { class: 'ruleNote', text: CONTRACT_NOTE }),
-    groups.all.length
-      ? h(doc, 'ol', { class: 'nightItems' }, groups.all.map(row => ruleItem(doc, row, row.status === 'proposed')))
-      : h(doc, 'p', { class: 'empty', text: 'The Contract Keeper has not proposed any rules yet.' }))
+  const list = (rows, decide) => h(doc, 'ol', { class: 'nightItems' }, rows.map(row => ruleItem(doc, row, decide)))
+  return h(doc, 'div', { class: 'ruleSections' },
+    panel(doc, 'nightRules nightWaiting', 'Waiting for your approval', tag(doc, groups.waiting.length + ' waiting', groups.waiting.length ? 'amber' : 'green'),
+      h(doc, 'p', { class: 'ruleNote', text: CONTRACT_NOTE }),
+      groups.waiting.length ? list(groups.waiting, true)
+        : h(doc, 'p', { class: 'empty', text: groups.all.length ? 'No rule is waiting for you.' : 'The Contract Keeper has not proposed any rules yet.' })),
+    panel(doc, 'nightRules nightApproved', 'In force', tag(doc, String(groups.approved.length), groups.approved.length ? 'green' : ''),
+      groups.approved.length ? list(groups.approved, false)
+        : h(doc, 'p', { class: 'empty', text: 'No rule is in force yet. Approve one above and it starts guarding every later change.' })))
+}
+
+// The older single-run feature, folded away: a timed grant that approves verified patches by itself. Closed until opened.
+export function renderSleepContracts(doc, contract) {
+  const active = !!contract
+  return h(doc, 'details', { class: 'panel olderContracts' },
+    h(doc, 'summary', { text: 'Older: timed auto-approval for single runs' }),
+    h(doc, 'div', { class: 'olderBody' },
+      h(doc, 'div', { class: 'panelHead' }, h(doc, 'h2', { text: 'Local approvals' }), tag(doc, active ? 'Active' : 'Manual', active ? 'green' : '')),
+      active
+        ? [h(doc, 'h3', { text: modeName(contract.mode) }), h(doc, 'p', { text: 'Expires ' + when(contract.expires) }),
+          h(doc, 'button', { class: 'button', 'data-do': 'revoke', text: 'Revoke contract' })]
+        : h(doc, 'p', { text: 'Every patch from a single run needs your approval. Grant temporary approval for verified patches from one type of run.' }),
+      h(doc, 'button', { class: 'primary', 'data-do': 'grant', text: active ? 'Replace contract' : 'New contract' }),
+      h(doc, 'h3', { text: 'Permission boundaries' }),
+      h(doc, 'p', { text: 'Only newly launched console runs qualify. The contract must still be active at release. Revocation stops future approvals.' }),
+      h(doc, 'h3', { text: 'Protected scope' }),
+      h(doc, 'p', { text: 'File: sample/pricing.js. Rule: javascript:S3358. It compares shipping prices and records verified approvals. It never edits source files and never pushes or merges changes.' })))
 }
 
 // Rules drafted and bugs proved are accepted work without a commit, so they are not counted as changes.
@@ -321,7 +344,7 @@ function sentPanel(doc, crew) {
 
 export function renderNightPage(doc, { crews = [], crew, now = Date.now(), selected = null }) {
   return h(doc, 'div', { class: 'crewPage nightPage', 'data-crew': crew.id },
-    picker(doc, crews, crew),
+    olderBanner(doc, crews, crew, now),
     hero(doc, crew, now),
     contractPanels(doc, crew.contracts),
     strip(doc, crew),
@@ -396,9 +419,8 @@ function finalAction(doc, crew) {
     h(doc, 'p', { class: 'ctaNote', text: 'Approving means merging the pull request. Nothing here merges for you.' }))
 }
 
-export function renderNightMorning(doc, { crews = [], crew, now = Date.now() }) {
+export function renderNightMorning(doc, { crew, now = Date.now() }) {
   return h(doc, 'div', { class: 'morningPage nightMorning', 'data-crew': crew.id },
-    picker(doc, crews, crew),
     morningHead(doc, crew, now),
     contractPanels(doc, crew.contracts),
     strip(doc, crew),

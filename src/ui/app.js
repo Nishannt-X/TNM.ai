@@ -1,14 +1,15 @@
 import { renderToolStatus } from './tool-status.js'
 import { landscape } from './sky.js'
 import { renderCrewPage, renderMorningPage, tickCrew, tickMorning, h } from './crew-view.js'
-import { renderNightContracts } from './night-view.js'
+import { renderNightContracts, renderSleepContracts } from './night-view.js'
+import { renderHistoryPage, tickHistory } from './history-view.js'
+import { TABS, TOOLS_TAB, labRun, pickMorning, resolveRoute } from './history-format.js'
 import { pickCrew, queueView } from './crew-format.js'
 const $ = s => document.querySelector(s)
 const main = $('#main'), dialog = $('dialog')
 const esc = v => String(v ?? '').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'",'&#39;')
 const paths = {
   crew:'M21 13A9 9 0 0 1 11 3a9 9 0 1 0 10 10',
-  overview:'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
   runs:'M3 12h4l3-9 4 18 3-9h4',
   contracts:'M12 2 3.5 5.5v6Q4 18 12 22q8-4 8.5-10.5v-6z M8 12l3 3 5-6',
   reports:'M6 2h8l5 5v15H5V2z M14 2v6h5 M9 12h6 M9 16h5',
@@ -26,7 +27,7 @@ const paths = {
   external:'M6 18 18 6M7 6h11v11'
 }
 const icon = (k,size=17) => '<svg aria-hidden="true" width="'+size+'" height="'+size+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="'+paths[k]+'"/></svg>'
-const labels = {crew:'Night Shift',overview:'Overview',runs:'Runs',contracts:'Contracts',reports:'Morning report',branch:'Tools'}
+const labels = Object.fromEntries([...TABS,TOOLS_TAB].map(t=>[t.route,t.label]))
 const modes = {demo:'Scripted demo',live:'Live repair',patrol:'Night patrol',night:'Sonar watch',triage:'Sonar triage'}
 const num = v => Number(v).toLocaleString('en-US')
 const shortId = id => id.startsWith('web-') ? id.slice(0,12) : id
@@ -35,7 +36,6 @@ const date = t => new Date(t).toLocaleDateString('en-US',{month:'short',day:'num
 const btn = (action,label,cls='') => '<button class="'+cls+'" data-do="'+action+'">'+label+'</button>'
 const link = (href,label,cls='') => '<a href="'+esc('#'+href)+'" class="'+cls+'">'+label+'</a>'
 const tag = (text,tone='') => '<span class="tag '+tone+'"><i></i>'+esc(text)+'</span>'
-const elapsed = ms => [3600,60,1].map((unit,i)=>String(Math.floor(Math.max(ms,0)/1000/unit)%(i?60:100)).padStart(2,'0')).join(':')
 const last = (r,role,event) => r.events.findLast(e=>e.role===role && (!event || event===e.event))
 function status(r) {
   if (r.decision) return r.decision.status==='approved'?'Approved':'Rejected'
@@ -46,7 +46,7 @@ function status(r) {
   return 'Running'
 }
 const stateTag = r => tag(status(r),({'Running':'green','Approved':'green','Held':'red','Rejected':'red','Needs review':'amber'})[status(r)])
-let db={runs:[],queue:[],crews:[],nightContracts:[]}, page, run, lastData='', filter='all', busy=false, waiting='', toastTimer
+let db={runs:[],queue:[],crews:[],nightContracts:[]}, page, run, lastData='', filter='all', busy=false, waiting='', toastTimer, loaded=false
 const art=document.createElement('canvas')
 landscape(art)
 function theme(light) {
@@ -56,24 +56,18 @@ function theme(light) {
 }
 theme(localStorage.getItem('tnm-theme')==='light')
 $('#theme').onclick=()=>theme(document.documentElement.dataset.theme!=='light')
-$('#account').onclick=()=>modal('Workspace', '<p>Nishannt-X / TNM.ai</p><p>Local console · '+db.runs.length+' runs<br>Time zone · '+esc(Intl.DateTimeFormat().resolvedOptions().timeZone)+'</p><a class="button" href="https://github.com/Nishannt-X/TNM.ai" target="_blank" rel="noreferrer">GitHub repository '+icon('external')+'</a>')
+// The round button is the account menu. Tools lives here instead of in the top bar.
+$('#account').onclick=()=>{
+  modal('Workspace','')
+  dialog.querySelector('#error').before(
+    h(document,'ul',{class:'accountMenu'},
+      h(document,'li',{},h(document,'a',{href:'#tools','data-do':'close'},h(document,'span',{class:'name'},'Tools',h(document,'small',{text:'Check your tools and inspect a GitHub repository'})))),
+      h(document,'li',{},h(document,'a',{href:'https://github.com/Nishannt-X/TNM.ai',target:'_blank',rel:'noreferrer',text:'GitHub repository'}))),
+    h(document,'p',{text:'Nishannt-X / TNM.ai'}),
+    h(document,'p',{text:'Local console · '+(db.runs.length+db.crews.length)+' entries in History · Time zone '+Intl.DateTimeFormat().resolvedOptions().timeZone}))
+}
 function header(title,actions='') {
   return '<div class="heading"><h1>'+title+'</h1><div class="actions">'+actions+'</div></div>'
-}
-const launch = () => btn('launch',icon('plus')+'New run','primary')
-const repo = '<a class="repo" href="https://github.com/Nishannt-X/TNM.ai" target="_blank" rel="noreferrer">'+icon('branch')+'Nishannt-X<span>/</span>TNM.ai</a>'
-function hero(r) {
-  const batch=last(r,'patrol','batch')?.data
-  const isPatrol=r.mode==='patrol', active=status(r)==='Running'
-  const title=isPatrol?'Night shift':modes[r.mode]
-  const count=batch?.total ?? last(r,'verify')?.data.checked ?? 0
-  const metric=(label,value)=>'<div><small>'+label+'</small><strong>'+value+'</strong></div>'
-  const time=active?Date.now():Date.parse(r.events.at(-1)?.at) || r.started
-  return '<section class="hero"><div class="scene"></div><div class="heroText"><div class="row">'+
-    (active?tag('Live','green'):stateTag(r))+'<span class="runName">'+esc(shortId(r.id))+'</span></div><h2>'+title+'</h2>'+
-    '<div class="stats">'+metric('Elapsed time','<span id="timer">'+elapsed(time-r.started)+'</span>')+
-    metric('Baskets checked',num(count))+ (isPatrol?metric('Batches passed',(batch?batch.index+1:0)+'<em> / 73</em>'):metric('Checkpoints',r.events.filter(e=>e.event==='after_superstep').length))+'</div>'+
-    link('runs/'+r.id,'View run '+icon('arrow'),'button glass')+'</div></section>'
 }
 const team=[
  ['Scout','Boundary analysis','scout','violet'],
@@ -124,49 +118,24 @@ function describe(e) {
   }
   return names[e.event]??['runs','blue',e.event,e.role]
 }
-function activity(r,short=false) {
+function activity(r) {
   const latestBatch=last(r,'patrol','batch')
   const rows=r.events.map((e,i)=>({e,i})).reverse().filter(({e})=>filter==='checkpoints'?e.role==='omega':filter==='checks'?['challenge','verify','patrol'].includes(e.role):filter==='allEvents'?true:e.event!=='after_superstep' && (e.event!=='batch'||e===latestBatch))
   return '<section class="panel activity"><div class="panelHead"><h2>Run activity</h2><label class="select">'+icon('filter',15)+'<select aria-label="Filter activity" id="filter">'+
     [['all','Highlights'],['checks','Checks'],['checkpoints','Checkpoints'],['allEvents','All events']].map(([v,t])=>'<option value="'+v+'" '+(filter===v?'selected':'')+'>'+t+'</option>').join('')+'</select>'+icon('down',14)+'</label></div>'+
-    (rows.slice(0,short?5:rows.length).map(({e,i})=>{
+    (rows.map(({e,i})=>{
       const [shape,color,title,description]=describe(e)
       const detail = e.event==='review' && r.decision ? 'Local decision · '+r.decision.status : description
       return '<button class="event" data-do="event'+i+'"><span class="eventIcon '+color+'">'+icon(shape,17)+'</span><span class="name">'+esc(title)+'<small>'+esc(detail)+'</small></span><time>'+stamp(e.at)+'</time>'+icon('right',14)+'</button>'
     }).join('')||'<p class="empty">No matching events yet.</p>')+
-    (short?link('runs/'+r.id,'See full timeline '+icon('arrow',14),'foot'):'')+'</section>'
+    '</section>'
 }
-function labCard() {
-  const rejected=db.runs.find(r=>r.candidate && last(r,'challenge','rejected'))
-  if(!rejected)return ''
-  return '<section class="panel contract"><div class="panelHead"><h2>'+icon('box',19)+'Counterexample lab</h2></div><p>Reproduce a pricing regression in the '+esc(modes[rejected.mode].toLowerCase())+'.</p>'+btn('lab','Test a basket '+icon('arrow',15),'text')+'</section>'
+// Morning report: the latest version 2 shift, or the newest shift. Older reports and single runs are in History.
+function morningPage(id) {
+  main.replaceChildren(renderMorningPage(document,{crews:db.crews??[],id,queue:db.queue??[],now:Date.now()}))
 }
-function contractCard() {
-  const c=db.contract
-  return '<section class="panel contract"><div class="panelHead"><h2>'+icon('contracts',19)+'Sleep contract</h2>'+tag(c?'Active':'Off',c?'green':'')+'</div><p>'+
-    (c?modes[c.mode]+' · Until '+stamp(c.expires):'Review required for every patch.')+'</p>'+
-    link('contracts','Manage permissions '+icon('arrow',15),'text')+'</section>'
-}
-function queueCard() {
-  const pending=(db.queue??[]).filter(q=>q.status==='pending_approval' && !q.decision)
-  if(!(db.queue??[]).length)return ''
-  return '<section class="panel contract"><div class="panelHead"><h2>'+icon('reports',19)+'Review queue</h2>'+tag(pending.length+' pending',pending.length?'amber':'green')+'</div><p>'+num(db.queue.length)+' verified draft(s) from the night crew, staged locally for approval.</p>'+link('reports','Open morning queue '+icon('arrow',15),'text')+'</section>'
-}
-const runRows = reports => db.runs.map(r=>link((reports?'reports/':'runs/')+r.id,'<span class="eventIcon violet">'+icon(reports?'reports':'runs')+'</span><span class="name">'+modes[r.mode]+'<small>'+esc(shortId(r.id))+'</small></span><time>'+date(r.started)+' · '+stamp(r.started)+'</time>'+stateTag(r)+icon('right'),'listRow')).join('')
-function runList() {
-  return header('Runs',launch())+'<section class="panel list">'+runRows(false)+'</section>'
-}
-// Morning report page: the new DOM-built view first, the old single-run list folded away below it.
-function morningPage() {
-  const view=renderMorningPage(document,{crews:db.crews??[],id:null,queue:db.queue??[],now:Date.now()})
-  if(db.runs.length){
-    const old=h(document,'details',{class:'panel earlierRuns'},h(document,'summary',{text:'Earlier single-run reports ('+db.runs.length+')'}))
-    const rows=h(document,'div',{class:'list'})
-    rows.innerHTML=runRows(true)
-    old.append(rows)
-    view.append(old)
-  }
-  main.replaceChildren(view)
+function historyPage() {
+  main.replaceChildren(renderHistoryPage(document,{crews:db.crews??[],runs:db.runs,queue:db.queue??[],now:Date.now(),morningId:pickMorning(db.crews)?.id??null}))
 }
 function review(r) {
   const released=last(r,'release')?.event==='review' && r.patch
@@ -204,46 +173,49 @@ function report(r) {
 function scope() {
   return '<label>Run type<select name="mode"><option value="demo">Scripted demo</option><option value="live">Live repair with Tirion</option><option value="patrol">Night patrol · 6 hours</option></select></label>'
 }
-function contracts() {
-  const c=db.contract
-  return header('Sleep contracts',btn('grant',icon('plus')+(c?'Replace contract':'New contract'),'primary'))+
-    '<div class="columns"><section class="panel detail"><div class="panelHead"><h2>Local approvals</h2>'+tag(c?'Active':'Manual',c?'green':'')+'</div>'+
-    (c?'<h3>'+modes[c.mode]+'</h3><p>Expires '+date(c.expires)+' at '+stamp(c.expires)+'</p>'+btn('revoke','Revoke contract','button'):'<p>Every patch currently needs your approval. Grant temporary approval for verified patches from one type of run.</p>')+
-    '<hr><h3>Permission boundaries</h3><p>Only newly launched console runs qualify. The contract must still be active at release. Revocation stops future approvals.</p></section>'+
-    '<section class="panel detail"><h2>Protected scope</h2><p>File · sample/pricing.js<br>Rule · javascript:S3358</p><hr><p>✓ Compare shipping prices<br>✓ Record verified approvals<br>× Edit source files<br>× Push or merge changes</p></section></div>'
+// Contracts: rules waiting for approval and rules in force. The timed grants for single runs sit in a closed section below.
+function contractsPage() {
+  return h(document,'div',{class:'contractsPage'},
+    h(document,'div',{class:'heading'},h(document,'h1',{text:'Contracts'})),
+    renderNightContracts(document,db.nightContracts??[]),
+    renderSleepContracts(document,db.contract))
+}
+function iconNode(k,size=16) {
+  const ns='http://www.w3.org/2000/svg', svg=document.createElementNS(ns,'svg'), path=document.createElementNS(ns,'path')
+  for(const [name,value] of [['aria-hidden','true'],['width',size],['height',size],['viewBox','0 0 24 24'],['fill','none'],['stroke','currentColor'],['stroke-width','1.7'],['stroke-linecap','round'],['stroke-linejoin','round']])svg.setAttribute(name,String(value))
+  path.setAttribute('d',paths[k])
+  svg.append(path)
+  return svg
 }
 function render() {
-  const [rawRoute,rawId,rawAgent]=location.hash.slice(1).split('/')
-  const route=rawRoute==='tools'?'branch':!rawRoute && db.crews?.length?'crew':rawRoute
-  const id=route==='overview'?null:rawId
-  page=Object.hasOwn(labels,route)?route:'overview'
-  $('nav').innerHTML=Object.entries(labels).map(([k,v])=>'<a href="'+esc('#'+(k==='branch'?'tools':k))+'" '+(page===k?'aria-current="page"':'')+'>'+icon(k,16)+v+'</a>').join('')
+  if(!loaded)return
+  const route=resolveRoute(location.hash,{crews:db.crews??[],runs:db.runs})
+  if(route.replace)history.replaceState(null,'',route.replace)
+  const {id,agent:rawAgent}=route
+  page=route.route
+  $('nav').replaceChildren(...TABS.map(t=>h(document,'a',{href:'#'+t.route,'aria-current':page===t.route?'page':null},iconNode(t.route),t.label)))
   run=id?db.runs.find(r=>r.id===id):db.runs.find(r=>status(r)==='Running')??db.runs[0]
   document.title=labels[page]+' · TNM.ai'
   if(page==='branch'){toolsPage().catch(()=>{$('#offline').hidden=false});return}
   if(page==='crew'){
-    const view=renderCrewPage(document,{crews:db.crews??[],id:rawId,queue:db.queue??[],now:Date.now(),selected:rawAgent})
+    const view=renderCrewPage(document,{crews:db.crews??[],id,queue:db.queue??[],now:Date.now(),selected:rawAgent})
     main.replaceChildren(view)
     view.querySelector('.scene')?.append(art)
     return
   }
-  if(page==='reports' && !id){morningPage();return}
-  if(page==='contracts'){
-    main.innerHTML=contracts()
-    if(db.nightContracts?.length)main.querySelector('.heading')?.after(renderNightContracts(document,db.nightContracts))
+  if(page==='reports' && (!id || db.crews?.some(c=>c.id===id))){morningPage(id);return}
+  if(page==='contracts'){main.replaceChildren(contractsPage());return}
+  if(page==='runs' && !id){historyPage();return}
+  if(!run){
+    main.replaceChildren(
+      h(document,'div',{class:'heading'},h(document,'h1',{text:labels[page]})),
+      h(document,'section',{class:'panel detail'},h(document,'h2',{text:'Run unavailable'}),h(document,'p',{text:'This run is not in the local history.'}),h(document,'a',{class:'button',href:'#runs',text:'View history'})))
+    return
   }
-  else if(!run)main.innerHTML=header(labels[page],launch())+'<section class="panel detail"><h2>'+(id?'Run unavailable':'Start your first shift')+'</h2><p>Launch a scripted demo to see Omega reject a faulty patch and verify its replacement.</p>'+link('runs','View all runs','button')+'</section>'
-  else if(page!=='overview' && !id){
-    main.innerHTML=runList()
-  }
-  else if(page==='reports')main.innerHTML=report(run)
-  else {
-    const overview=page==='overview'
-    main.innerHTML=header(overview?'Overview':link('runs','Runs')+' / '+esc(shortId(run.id)),overview?repo+launch():link('reports/'+run.id,'View report '+icon('reports'),'button'))+
-      (overview?hero(run):'')+'<div class="columns">'+activity(run,overview)+'<aside>'+(overview?crew(run)+queueCard()+labCard()+contractCard():review(run)+crew(run))+'</aside></div>'
-    if(overview) $('.scene').append(art)
-    $('#filter').onchange=e=>{filter=e.target.value;render();$('#filter').focus()}
-  }
+  if(page==='reports'){main.innerHTML=report(run);return}
+  main.innerHTML=header(link('runs','History')+' / '+esc(shortId(run.id)),link('reports/'+run.id,'View report '+icon('reports'),'button'))+
+    '<div class="columns">'+activity(run)+'<aside>'+review(run)+crew(run)+'</aside></div>'
+  $('#filter').onchange=e=>{filter=e.target.value;render();$('#filter').focus()}
 }
 function modal(title,body) {
   dialog.innerHTML='<div class="panelHead"><h2 id="dialogTitle">'+esc(title)+'</h2>'+btn('close',icon('close',20),'close')+'</div>'+body+'<div role="alert" id="error"></div>'
@@ -269,7 +241,7 @@ document.addEventListener('click',e=>{
   const a=e.target.closest('[data-do]')?.dataset.do
   if(!a)return
   if(a==='close')dialog.close()
-  if(a==='basket'||a==='lab')openBasket(a==='basket'?run:db.runs.find(r=>r.candidate && last(r,'challenge','rejected')))
+  if(a==='basket'||a==='lab')openBasket(a==='basket'?run:labRun(db.runs))
   if(a==='launch') {
     modal('New run',confirmForm('launch','','<strong>sample/pricing.js</strong>'+scope()+'<div id="modeInfo"></div>','Start run'))
     const select=dialog.querySelector('select')
@@ -376,20 +348,22 @@ async function sync(){
     $('#offline').hidden=true
     if(text!==lastData || waiting) {
       db=JSON.parse(text)
+      loaded=true
       if(waiting && db.runs.some(r=>r.id===waiting)) {
         location.hash='runs/'+waiting
         waiting=''
       }
       if(!dialog.open){if(page!=='branch'||!$('#inspect'))render();lastData=text}
-    } else if(run && page==='overview' && status(run)==='No signal' && $('.hero .green'))render()
+    }
   }catch{$('#offline').hidden=false}
   finally{loading=false}
 }
 window.onhashchange=()=>{filter=location.hash.startsWith('#runs/')?'allEvents':'all';dialog.close();render();window.scrollTo(0,0)}
 setInterval(()=>{
-  if(page==='crew')tickCrew(main,pickCrew(db.crews,location.hash.split('/')[1],Date.now()),Date.now())
-  else if(page==='reports' && !location.hash.split('/')[1])tickMorning(main,pickCrew(db.crews,null,Date.now()),Date.now())
-  else if($('#timer') && status(run)==='Running')$('#timer').textContent=elapsed(Date.now()-run.started)
+  const now=Date.now(), id=location.hash.split('/')[1]
+  if(page==='crew')tickCrew(main,pickCrew(db.crews,id,now),now)
+  else if(page==='reports')tickMorning(main,pickMorning(db.crews,id),now)
+  else if(page==='runs' && !id)tickHistory(main,{crews:db.crews,runs:db.runs,queue:db.queue,now})
 },1000)
 setInterval(sync,3000)
 queueMicrotask(sync)
@@ -437,8 +411,8 @@ async function toolsPage(){
     const {tirion,omega,key,gate}=await res.json()
     panel.innerHTML='<h2>Your tools</h2><h3>Tirion</h3><p><span id="tirion-version"></span><br>Writes proposed repairs. Open Terminal and run <code>tirion command-center</code> to see recent coding sessions.</p>'+
       external('Tirion guide','https://www.tirioncode.com/reference/sessions/command-center/')+
-      '<hr><h3>Omega</h3><p>Core <span id="omega-version"></span> · Coordinates the agents and records checkpoints. See each step in Runs.</p>'+
-      link('runs','Open runs '+icon('arrow'),'text')+
+      '<hr><h3>Omega</h3><p>Core <span id="omega-version"></span> · Coordinates the agents and records checkpoints. See each step in History.</p>'+
+      link('runs','Open history '+icon('arrow'),'text')+
       '<hr><h3>SonarQube Cloud</h3><p>Checks code quality in GitHub Actions. <span id="sonar-status"></span></p>'+
       '<a class="text" id="sonar-project" target="_blank" rel="noreferrer"></a>'+
       '<hr>'+external('View GitHub checks','https://github.com/Nishannt-X/TNM.ai/actions')
