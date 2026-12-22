@@ -123,9 +123,15 @@ test('a fixed bug becomes a rule, and an approved rule joins the suite of every 
     // The next night starts with the approved rule. If the branch breaks it, that is reported instead of hidden.
     rmSync(join(w.dir, 'test/shop-contract-tax.test.mjs'))
     let suites = 0
+    mkdirSync(join(w.root, 'runs/n2/jobs/J001/from'), { recursive: true })
     await runNight(['n2', '--hours', '0.0003', '--heartbeat-ms', '300'], { ...w.deps, runJob, unfixedCopy: async () => {}, runShopSuite: async () => ++suites === 2 ? { ok: false, output: 'tax', failures: [] } : { ok: true, pass: 1, failures: [] } })
     assert.match(readFileSync(join(w.root, 'runs/n2/morning-report.md'), 'utf8'), /./)
-    assert.match(readFileSync(join(w.root, 'runs/.contracts/contracts.json'), 'utf8'), /n2: This branch breaks the rule today/)
+    const second = JSON.parse(readFileSync(join(w.root, 'runs/n2/shift.json'), 'utf8'))
+    assert.deepEqual([second.bugs[0].contractId, second.bugs[0].foundBy], ['C1', 'keeper'])
+    assert.match(second.bugs[0].patch, /shop-contract-tax[\s\S]*\+guard/)
+    assert.equal(second.jobs[0].kind, 'bugfix')
+    assert.equal(second.bugs[0].status, 'fixed')
+    assert.equal(second.jobs.some(job => job.kind === 'contract' && job.key === 'contract:B1'), false)
   } finally { w.clean() }
 })
 

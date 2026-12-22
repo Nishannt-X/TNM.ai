@@ -14,7 +14,7 @@ import { runJob } from './job.mjs'
 import { activeAgent, agentRows, renderNightDigest, renderNightReport } from './night-report.mjs'
 import { nextJob } from './planner.mjs'
 import { ciStatus, ensureDraft, sonarStatus } from './remote.mjs'
-import { parseLcov, summarizeCoverage } from './testgap.mjs'
+import { makeNewFilePatch, parseLcov, summarizeCoverage } from './testgap.mjs'
 import { agent, configureRouter, routerStatus } from './worker.mjs'
 import { applyToCopy, git, openIntegration } from './workspace.mjs'
 
@@ -269,6 +269,15 @@ export async function runNight(argv, overrides = {}) {
     log('bus', 'published', { type: 'contract.proposed', from: 'keeper', to: 'person', title: contract.title, summary: contract.rule })
   }
 
+  // The branch breaks a rule a person approved earlier. That is a proven bug: the rule's own test goes to the Fixer.
+  function brokenRule(contract, suite) {
+    const actual = suite.output.split('\n').find(line => line.startsWith('FAIL'))?.slice(5, 300) ?? 'Its test fails on this branch'
+    const item = { title: `Broken rule: ${contract.title}`, module: contract.module, expected: contract.rule, actual }
+    state.bugs.push({ id: 'B' + (state.bugs.length + 1), status: 'found', ...item, items: [item], tests: suite.failures.slice(0, 6), patch: makeNewFilePatch(contract.testFile, contract.testSource), testFile: contract.testFile, contractId: contract.id, foundBy: 'keeper', commit: null })
+    contracts.mark(contract.id, opts.name, null, 'This branch broke the rule, so the Fixer got the job')
+    log('bus', 'published', { type: 'bug.proved', from: 'keeper', to: 'fixer', module: contract.module, title: item.title })
+  }
+
   // Contracts a person approved, in the console or on an earlier night, join the suite that every later job must pass.
   async function enforceContracts() {
     for (const contract of await contracts.sync()) log('keeper', contract.status, { title: contract.title, summary: contract.rule })
@@ -278,7 +287,11 @@ export async function runNight(argv, overrides = {}) {
         writeFileSync(join(integration.dir, contract.testFile), contract.testSource)
         const commit = await integration.commit(`contract(shop): ${contract.title}\n\nApproved by a person: ${contract.rule}\n\nWhy: ${contract.why}\nProof: ${contract.proof}\n\nBuilt-by: Tirion with Claude Sonnet 5.5`)
         const suite = await deps.runShopSuite(integration.dir)
-        if (!suite.ok) throw new Error('This branch breaks the rule today: ' + suite.output.slice(0, 200))
+        if (!suite.ok) {
+          await integration.reset(before)
+          brokenRule(contract, suite)
+          continue
+        }
         contracts.mark(contract.id, opts.name, commit)
         state.headSha = commit
         state.counts.commits++
@@ -322,6 +335,7 @@ export async function runNight(argv, overrides = {}) {
       state.headSha = commit
       state.counts.commits++
       if (bug) Object.assign(bug, { status: 'fixed', commit })
+      if (bug?.contractId) contracts.mark(bug.contractId, opts.name, commit)
       return { commit }
     } catch (error) {
       await integration.reset(before)

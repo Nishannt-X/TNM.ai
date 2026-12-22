@@ -51,7 +51,7 @@ function noticed({ history, bugs, hashes, backlog }) {
 }
 
 function contract({ history, bugs }) {
-  const bug = bugs.find(b => b.status === 'fixed' && b.commit && open(history, 'contract:' + b.id))
+  const bug = bugs.find(b => b.status === 'fixed' && b.commit && !b.contractId && open(history, 'contract:' + b.id))
   return bug ? make(history, 'contract', 'contract:' + bug.id, {
     title: `Draft a rule against: ${bug.title}`, module: bug.module, files: [bug.module],
     goal: `A bug in ${bug.module} was found and fixed. Draft one rule, with a test, that stops this whole kind of bug from coming back.`,
