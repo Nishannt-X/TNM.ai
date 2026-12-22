@@ -77,7 +77,7 @@ async function fixture(t, services) {
 test('empty console, local request boundaries and JSON errors', async t => {
   const { call } = await fixture(t)
   const response = await call('/api/state')
-  assert.deepEqual(response.body, { runs: [], contract: null, queue: [], crews: [] })
+  assert.deepEqual(response.body, { runs: [], contract: null, queue: [], crews: [], nightContracts: [] })
   assert.equal(response.headers['x-content-type-options'], 'nosniff')
   assert.match(response.headers['content-security-policy'], /default-src 'self'/)
   assert.equal(response.headers['access-control-allow-origin'], undefined)
@@ -638,4 +638,151 @@ test('POST to /api/patch is refused and the night UI modules are served as JavaS
     assert.match(asset.headers['content-type'], /^text\/javascript/)
     assert.equal(asset.text, '// ' + name + '\n')
   }
+})
+
+// ---------- Night rules: the Contract Keeper, sanitized contracts and the decision route ----------
+
+const rule = (id, extra = {}) => ({
+  id, status: 'proposed', title: 'Rule ' + id, rule: 'Refunds are rounded once.', why: 'A cent was lost.', module: 'shop/refunds.mjs', testFile: 'test/shop-contract-a.test.mjs',
+  testSource: 'private test source', memoryId: 'private-memory', proof: 'Fails on old code.', run: 'night2', jobId: 'J013', bugId: 'B1', commits: {}, proposedAt: at(5), decidedAt: null, note: null,
+  ...extra
+})
+
+function registry(root, list, decisions = undefined) {
+  const dir = join(root, '.contracts')
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(join(dir, 'contracts.json'), JSON.stringify(list))
+  if (decisions) writeFileSync(join(dir, 'decisions.json'), JSON.stringify(decisions))
+  return dir
+}
+
+function nightRun(root, name = 'night2', extra = {}) {
+  const dir = join(root, name)
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(join(dir, 'crew.json'), nightFile(extra))
+  return dir
+}
+
+test('the Contract Keeper is an allowed agent and its events keep their typed data', async t => {
+  const { root, state } = await fixture(t)
+  const dir = nightRun(root, 'night2', { agents: [{ id: 'keeper', name: 'Contract Keeper', status: 'waiting', metric: '1 rule drafted', doing: 'x' }, { id: 'keeper', name: 'again' }], jobs: [{ id: 'J013', kind: 'contract', agent: 'keeper', status: 'accepted', title: 'Rule', commit: null }] })
+  writeFileSync(join(dir, 'night-shift.jsonl'),
+    row(1, 'bus', 'published', { type: 'contract.proposed', title: 'Refunds round once', summary: 'Needs your approval', token: 'private' }) +
+    row(2, 'keeper', 'approved', { title: 'Refunds round once' }) + row(3, 'keeper', 'rejected', { title: 'Other', token: 'private' }) + row(4, 'keeper', 'enforced', { title: 'Refunds round once' }) +
+    row(5, 'keeper', 'work1', { files: 1, title: 'Rule' }) + row(6, 'scout', 'sonar_scan', { issues: 4, gate: 'ERROR', prompt: 'private' }) +
+    row(7, 'shift', 'waiting', { kind: 'rate_limit', until: at(30), reason: 'busy' }) + row(8, 'release', 'accepted', { title: 'Refund requests', job: 'J001' }))
+  const [crew] = (await state()).crews
+  assert.doesNotMatch(JSON.stringify(crew), /private/)
+  assert.deepEqual(crew.agents.map(a => [a.id, a.status, a.metric]), [['keeper', 'waiting', '1 rule drafted']])
+  assert.equal(crew.jobs[0].agent, 'keeper')
+  assert.equal(crew.jobs[0].kind, 'contract')
+  assert.deepEqual(crew.timeline.map(e => e.role + '/' + e.event), ['bus/published', 'keeper/approved', 'keeper/rejected', 'keeper/enforced', 'keeper/work1', 'scout/sonar_scan', 'shift/waiting', 'release/accepted'])
+  assert.deepEqual(crew.timeline[0].data, { type: 'contract.proposed', title: 'Refunds round once', summary: 'Needs your approval' })
+  assert.deepEqual(crew.timeline[1].data, { title: 'Refunds round once' })
+  assert.deepEqual(crew.timeline[4].data, { files: 1, title: 'Rule' })
+  assert.deepEqual(crew.timeline[5].data, { issues: 4, gate: 'ERROR' })
+  assert.deepEqual(crew.timeline[6].data, { kind: 'rate_limit', until: at(30), reason: 'busy' })
+  assert.deepEqual(crew.timeline[7].data, { title: 'Refund requests', job: 'J001' })
+})
+
+test('contracts are sanitized, capped at 40, and fresh decisions show before the supervisor syncs', async t => {
+  const { root, state } = await fixture(t)
+  const sha = 'a'.repeat(40)
+  nightRun(root, 'night2', {
+    contracts: [rule('C1'), rule('C2', { status: 'approved', commits: { night2: sha, '../x': sha, bad: 'zzz', night3: 'b'.repeat(7) }, decidedAt: at(9) }),
+      { id: '../C3', status: 'proposed' }, 'bad', null, rule('C4', { status: 'weird' }), rule('C5', { title: wild, rule: wild, why: wild, note: wild, proof: wild, module: wild, testFile: wild, bugId: wild, token: 'private' }),
+      rule('C6', { run: '../x', jobId: 'bad id', proposedAt: 'not a date', commits: 'no' })]
+  })
+  registry(root, [rule('C1'), rule('C2', { status: 'approved' }), rule('C5')], { C1: { status: 'approved', at: at(40) }, C5: { status: 'maybe', at: at(41) } })
+  const body = await state()
+  const [crew] = body.crews
+  assert.doesNotMatch(JSON.stringify(body), /private/)
+  assert.deepEqual(crew.contracts.map(c => [c.id, c.status]), [['C1', 'approved'], ['C2', 'approved'], ['C5', 'proposed'], ['C6', 'proposed']])
+  assert.equal(crew.contracts[0].decidedAt, at(40))
+  assert.deepEqual(crew.contracts[1].commits, { night2: sha, night3: 'b'.repeat(7) })
+  assert.equal(crew.contracts[1].decidedAt, at(9))
+  assert.deepEqual(Object.keys(crew.contracts[0]).sort(), ['bugId', 'commits', 'decidedAt', 'id', 'jobId', 'module', 'note', 'proof', 'proposedAt', 'rule', 'run', 'status', 'testFile', 'title', 'why'])
+  const big = crew.contracts[2]
+  assert.deepEqual([big.title.length, big.rule.length, big.why.length, big.note.length, big.proof.length, big.module.length, big.testFile.length, big.bugId.length], [120, 400, 400, 300, 200, 80, 200, 40])
+  assert.deepEqual([crew.contracts[3].run, crew.contracts[3].jobId, crew.contracts[3].proposedAt, crew.contracts[3].commits], [null, null, null, {}])
+  // the same rules across every night, with the decisions applied
+  assert.deepEqual(body.nightContracts.map(c => [c.id, c.status, c.decidedAt]), [['C1', 'approved', at(40)], ['C2', 'approved', null], ['C5', 'proposed', null]])
+  assert.equal(body.nightContracts[0].testSource, undefined)
+  assert.equal(body.nightContracts[0].memoryId, undefined)
+
+  const many = Array.from({ length: 55 }, (_, i) => rule('R' + i))
+  nightRun(root, 'night2', { contracts: many })
+  registry(root, many)
+  const capped = await state()
+  assert.equal(capped.crews[0].contracts.length, 40)
+  assert.equal(capped.crews[0].contracts[0].id, 'R15')
+  assert.equal(capped.nightContracts.length, 40)
+  assert.equal(capped.nightContracts.at(-1).id, 'R54')
+  nightRun(root, 'night2', { contracts: 'no' })
+  assert.deepEqual((await state()).crews[0].contracts, [])
+})
+
+test('the registry is optional, must be a plain folder and never breaks the state', async t => {
+  const { root, state } = await fixture(t)
+  nightRun(root, 'night2', { contracts: [rule('C1')] })
+  assert.deepEqual((await state()).nightContracts, [])
+  assert.equal((await state()).crews[0].contracts[0].status, 'proposed')
+  const dir = registry(root, [rule('C1')])
+  writeFileSync(join(dir, 'decisions.json'), 'null')
+  assert.deepEqual((await state()).nightContracts, [])
+  writeFileSync(join(dir, 'decisions.json'), '{')
+  assert.equal((await state()).nightContracts.length, 1)
+  writeFileSync(join(dir, 'contracts.json'), '{"not":"a list"}')
+  assert.deepEqual((await state()).nightContracts, [])
+  rmSync(dir, { recursive: true })
+  const real = join(root, 'real')
+  mkdirSync(real)
+  writeFileSync(join(real, 'contracts.json'), JSON.stringify([rule('C1')]))
+  symlinkSync(real, dir)
+  assert.deepEqual((await state()).nightContracts, [])
+  assert.equal((await state()).crews[0].contracts[0].status, 'proposed')
+})
+
+test('POST /api/night/contract decides a waiting rule once, with the same protections as the other routes', async t => {
+  const { root, call, state } = await fixture(t)
+  const send = (body, headers) => call('/api/night/contract', body, headers)
+  assert.equal((await send({ id: 'C1', status: 'approved' })).status, 404)
+  const dir = registry(root, [rule('C1'), rule('C2'), rule('C3', { status: 'approved' }), rule('C4', { status: 'rejected' })])
+  for (const body of [{}, { id: 'C1' }, { status: 'approved' }, { id: 'C1', status: 'maybe' }, { id: 'C1', status: 'proposed' }, { id: '../C1', status: 'approved' }, { id: 7, status: 'approved' },
+    { id: 'C1', status: 'approved', extra: 1 }, { id: '', status: 'approved' }, { id: 'x'.repeat(81), status: 'approved' }, { id: 'C1', status: ['approved'] }]) {
+    assert.equal((await send(body)).status, 400, JSON.stringify(body))
+  }
+  assert.equal((await send({ id: 'C9', status: 'approved' })).status, 404)
+  assert.equal((await send({ id: 'C3', status: 'rejected' })).status, 409)
+  assert.equal((await send({ id: 'C4', status: 'approved' })).body.error, 'This rule was already rejected')
+  const ok = await send({ id: 'C1', status: 'approved' })
+  assert.deepEqual([ok.status, ok.body], [200, { id: 'C1', status: 'approved' }])
+  assert.equal(ok.headers['cache-control'], 'no-store')
+  assert.equal(JSON.parse(readFileSync(join(dir, 'decisions.json'), 'utf8')).C1.status, 'approved')
+  // the click shows at once
+  assert.deepEqual((await state()).nightContracts.map(c => [c.id, c.status]), [['C1', 'approved'], ['C2', 'proposed'], ['C3', 'approved'], ['C4', 'rejected']])
+  assert.equal((await send({ id: 'C1', status: 'rejected' })).status, 409)
+  assert.equal((await send({ id: 'C1', status: 'approved' })).body.error, 'This rule was already approved')
+  assert.deepEqual((await send({ id: 'C2', status: 'rejected' })).body, { id: 'C2', status: 'rejected' })
+  // the usual boundaries: host, origin, content type, method, size, JSON
+  assert.equal((await send({ id: 'C2', status: 'approved' }, { host: 'localhost' })).status, 403)
+  assert.equal((await send({ id: 'C2', status: 'approved' }, { origin: 'http://evil.example' })).status, 403)
+  assert.equal((await send({ id: 'C2', status: 'approved' }, { 'content-type': 'text/plain' })).status, 415)
+  assert.equal((await send('not json')).status, 400)
+  assert.equal((await send([])).status, 400)
+  assert.equal((await send({ id: 'C2', status: 'approved', pad: 'x'.repeat(5000) })).status, 413)
+  assert.equal((await call('/api/night/contract')).status, 404)
+  // a decision file that cannot be written leaves the rule waiting
+  const jam = registry(root, [rule('C7')])
+  rmSync(join(jam, 'decisions.json'))
+  mkdirSync(join(jam, 'decisions.json'))
+  const jammed = await send({ id: 'C7', status: 'approved' })
+  assert.deepEqual([jammed.status, jammed.body.error], [409, 'The rule could not be decided'])
+  // a linked folder is not a registry
+  rmSync(jam, { recursive: true })
+  const real = join(root, 'real')
+  mkdirSync(real)
+  writeFileSync(join(real, 'contracts.json'), JSON.stringify([rule('C8')]))
+  symlinkSync(real, jam)
+  assert.equal((await send({ id: 'C8', status: 'approved' })).status, 404)
 })

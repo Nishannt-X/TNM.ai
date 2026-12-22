@@ -26,7 +26,9 @@ const silhouettes = {
   builder: ['001111100', '011111110', '111111111', '011111110', '110111011', '111111111', '011111110', '011000110'],
   hunter: ['000111000', '001000100', '011111110', '111010111', '111000111', '111010111', '011111110', '010000010'],
   fixer: ['110000011', '111111111', '011111110', '011010110', '011111110', '001111100', '011111110', '110000011'],
-  reviewer: ['011111110', '111111111', '110111011', '101000101', '111111111', '011111110', '001010100', '011000110']
+  reviewer: ['011111110', '111111111', '110111011', '101000101', '111111111', '011111110', '001010100', '011000110'],
+  // The Contract Keeper: a shield with a tick, for a rule that is kept.
+  keeper: ['111111111', '111111111', '110111101', '111011011', '111101111', '011111110', '001111100', '000111000']
 }
 
 export function robot(doc, id) {
@@ -54,7 +56,7 @@ function hero(doc, crew, queue, now) {
         h(doc, 'span', { class: 'pulse ' + signal.tone, id: 'crewPulse', title: signal.detail }, h(doc, 'i'), h(doc, 'b', { text: signal.label })),
         h(doc, 'span', { class: 'runName', text: crew.name }),
         h(doc, 'span', { class: 'cycle', text: 'Cycle ' + crew.cycle })),
-      h(doc, 'h2', { text: 'Night Shift' }),
+      h(doc, 'h2', { text: 'The night manager' }),
       h(doc, 'div', { class: 'clockRow' },
         h(doc, 'strong', { id: 'crewElapsed', text: time.big }),
         h(doc, 'span', { id: 'crewOf', text: time.of }),
@@ -180,11 +182,11 @@ export function picker(doc, crews, crew) {
       h(doc, 'div', { class: 'pastList' }, past.map(link))))
 }
 
-export function renderCrewPage(doc, { crews, id = null, queue = [], now = Date.now() }) {
+export function renderCrewPage(doc, { crews, id = null, queue = [], now = Date.now(), selected = null }) {
   const crew = pickCrew(crews, id, now)
   if (!crew) return h(doc, 'section', { class: 'panel detail' }, h(doc, 'h2', { text: 'No night shift yet' }),
     h(doc, 'p', { text: 'Start one with: node src/night-shift.mjs RUN_NAME --hours 6' }))
-  if (crew.version === 2) return renderNightPage(doc, { crews, crew, now })
+  if (crew.version === 2) return renderNightPage(doc, { crews, crew, now, selected })
   return h(doc, 'div', { class: 'crewPage', 'data-crew': crew.id },
     picker(doc, crews, crew),
     hero(doc, crew, queue, now),

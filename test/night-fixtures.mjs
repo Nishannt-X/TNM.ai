@@ -12,13 +12,19 @@ export function emptyCrew(extra = {}) {
   return {
     version: 2, id: 'fresh', name: 'fresh', target: null, started: T0, deadline: T0 + 6 * HOUR, ended: null, updated: T0, cycle: 0, branch: null, pr: null,
     headSha: null, current: null, agents: [], before: metrics(), now: metrics(), jobs: [], bugs: [], stats: { ...zero }, timeline: [], lastHeartbeat: null,
-    silenceMs: null, report: null, digest: null, ...extra
+    silenceMs: null, report: null, digest: null, contracts: [], ...extra
   }
 }
 
 const job = (id, agent, status, extra = {}) => ({
   id, kind: 'feature', agent, title: 'Job ' + id, status, proof: null, summary: null, reason: null, rounds: 1, attempt: 1, killed: null, findings: null,
   commit: null, startedAt: T0, endedAt: T0 + 60000, review: null, ...extra
+})
+
+const contract = (id, status, extra = {}) => ({
+  id, status, title: 'Refunds round once', rule: 'Every refund is rounded once, at the end.', why: 'Refunds were a cent short.', module: 'shop/refunds.mjs',
+  testFile: 'test/shop-contract-refunds.test.mjs', proof: 'Fails on the old code, passes on the fixed code.', run: 'night2', jobId: 'J013', bugId: 'B1',
+  commits: {}, proposedAt: iso(120), decidedAt: status === 'proposed' ? null : iso(130), note: null, ...extra
 })
 
 export function runningCrew(extra = {}) {
@@ -32,6 +38,7 @@ export function runningCrew(extra = {}) {
       { id: 'builder', name: 'Builder', does: 'Builds features', status: 'idle', doing: null, accepted: 2, held: 0, tried: 2, metric: '2 features built' },
       { id: 'hunter', name: 'Bug Hunter', does: 'Proves bugs with failing tests', status: 'idle', doing: null, accepted: 1, held: 0, tried: 1, metric: '2 bugs proved' },
       { id: 'fixer', name: 'Fixer', does: 'Makes the failing tests pass', status: 'working', doing: 'Make 3 failing tests pass in refunds.mjs', accepted: 1, held: 1, tried: 2, metric: '1 fix accepted' },
+      { id: 'keeper', name: 'Contract Keeper', does: 'Turns fixed bugs into rules', status: 'idle', doing: null, accepted: 1, held: 0, tried: 1, metric: '1 rule drafted' },
       { id: 'sonar', name: 'Sonar Fixer', does: 'Clears SonarQube findings', status: 'idle', doing: null, accepted: 1, held: 0, tried: 1, metric: '5 findings fixed' },
       { id: 'mutation', name: 'Mutation Hunter', does: 'Writes tests that catch planted bugs', status: 'idle', doing: null, accepted: 1, held: 1, tried: 2, metric: '6 planted bugs caught' },
       { id: 'reviewer', name: 'Reviewer', does: 'Challenges every change', status: 'idle', doing: null, accepted: 6, held: 3, tried: 9, metric: '3 of 9 reviews sent back' },
@@ -42,10 +49,11 @@ export function runningCrew(extra = {}) {
     jobs: [
       job('J001', 'builder', 'accepted', { title: 'Refund requests', summary: 'Customers can ask for a refund.', proof: '9 of 12 mutants killed', commit: sha('1'), endedAt: T0 + 10 * 60000 }),
       job('J002', 'builder', 'accepted', { title: '<b>Loyalty points</b>', summary: 'Points on every order.', proof: '8 of 10 mutants killed', commit: sha('2'), endedAt: T0 + 20 * 60000 }),
-      job('J003', 'hunter', 'accepted', { kind: 'bughunt', title: 'Compare refunds.mjs with the spec', proof: '2 failing tests', commit: sha('3'), endedAt: T0 + 30 * 60000 }),
+      job('J003', 'hunter', 'accepted', { kind: 'bughunt', title: 'Compare refunds.mjs with the spec', proof: '2 failing tests', commit: null, endedAt: T0 + 30 * 60000 }),
       job('J004', 'sonar', 'accepted', { kind: 'sonar', title: 'Fix findings in cart.mjs', findings: 5, commit: 'abcdef1', endedAt: T0 + 40 * 60000 }),
       job('J005', 'mutation', 'accepted', { kind: 'tests', title: 'Kill survivors in totals.mjs', killed: 6, proof: '6 of 8 survivors killed', endedAt: T0 + 50 * 60000 }),
       job('J006', 'fixer', 'accepted', { kind: 'bugfix', title: 'Fix refund rounding', summary: 'Rounds half cents up.', proof: 'Hunter tests pass', commit: sha('6'), endedAt: T0 + 60 * 60000 }),
+      job('J013', 'keeper', 'accepted', { kind: 'contract', title: 'Rule: refunds round once', summary: 'A rule with a test.', proof: 'Test fails on the old code', commit: null, startedAt: T0 + 115 * 60000, endedAt: T0 + 120 * 60000 }),
       job('J007', 'builder', 'held', { title: 'Gift cards', reason: 'Tests failed on round 3', rounds: 3, endedAt: T0 + 70 * 60000 }),
       job('J008', 'mutation', 'held', { kind: 'tests', title: 'Kill survivors in tax.mjs', reason: null, review: { verdict: 'request_changes', risk: 'medium', notes: 'Tests only repeat the code' }, endedAt: T0 + 80 * 60000 }),
       job('J010', 'fixer', 'held', { title: 'Repair CI', reason: 'Gate still failing', rounds: 2, endedAt: T0 + 90 * 60000 }),
@@ -58,6 +66,13 @@ export function runningCrew(extra = {}) {
       { id: 'B2', title: 'Negative quantity accepted', module: 'shop/cart.mjs', status: 'found', expected: 'An error', actual: 'A credit', foundBy: 'hunter', commit: null, items: [] },
       { id: 'B3', title: 'Maybe wrong total', module: 'shop/totals.mjs', status: 'noticed', expected: null, actual: null, foundBy: null, commit: null, items: [] },
       { id: 'B4', title: 'Not a bug', module: 'shop/tax.mjs', status: 'dismissed', expected: null, actual: null, foundBy: null, commit: null, items: [] }
+    ],
+    contracts: [
+      contract('C1', 'proposed'),
+      contract('C2', 'approved', { title: 'Rounding is enforced', commits: { night2: sha('7') } }),
+      contract('C3', 'approved', { title: 'Totals add up', commits: {} }),
+      contract('C4', 'approved', { title: 'Tax is never negative', note: 'night2: its module is not on the branch' }),
+      contract('C5', 'rejected', { title: 'A rule nobody wanted' })
     ],
     stats: { tirionCalls: 41, inputTokens: 2000, outputTokens: 900, costUsd: 3.2, waits: 2, waitedMin: 25, restarts: 1, omegaCheckpoints: 88, omegaResumes: 2, heartbeats: 250, maxGapMs: 0 },
     timeline: [

@@ -1,6 +1,7 @@
 import { renderToolStatus } from './tool-status.js'
 import { landscape } from './sky.js'
 import { renderCrewPage, renderMorningPage, tickCrew, tickMorning, h } from './crew-view.js'
+import { renderNightContracts } from './night-view.js'
 import { pickCrew, queueView } from './crew-format.js'
 const $ = s => document.querySelector(s)
 const main = $('#main'), dialog = $('dialog')
@@ -25,7 +26,7 @@ const paths = {
   external:'M6 18 18 6M7 6h11v11'
 }
 const icon = (k,size=17) => '<svg aria-hidden="true" width="'+size+'" height="'+size+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="'+paths[k]+'"/></svg>'
-const labels = {crew:'Night Shift',overview:'Overview',runs:'Runs',contracts:'Sleep contracts',reports:'Morning report',branch:'Tools'}
+const labels = {crew:'Night Shift',overview:'Overview',runs:'Runs',contracts:'Contracts',reports:'Morning report',branch:'Tools'}
 const modes = {demo:'Scripted demo',live:'Live repair',patrol:'Night patrol',night:'Sonar watch',triage:'Sonar triage'}
 const num = v => Number(v).toLocaleString('en-US')
 const shortId = id => id.startsWith('web-') ? id.slice(0,12) : id
@@ -45,7 +46,7 @@ function status(r) {
   return 'Running'
 }
 const stateTag = r => tag(status(r),({'Running':'green','Approved':'green','Held':'red','Rejected':'red','Needs review':'amber'})[status(r)])
-let db={runs:[],queue:[],crews:[]}, page, run, lastData='', filter='all', busy=false, waiting='', toastTimer
+let db={runs:[],queue:[],crews:[],nightContracts:[]}, page, run, lastData='', filter='all', busy=false, waiting='', toastTimer
 const art=document.createElement('canvas')
 landscape(art)
 function theme(light) {
@@ -212,7 +213,7 @@ function contracts() {
     '<section class="panel detail"><h2>Protected scope</h2><p>File · sample/pricing.js<br>Rule · javascript:S3358</p><hr><p>✓ Compare shipping prices<br>✓ Record verified approvals<br>× Edit source files<br>× Push or merge changes</p></section></div>'
 }
 function render() {
-  const [rawRoute,rawId]=location.hash.slice(1).split('/')
+  const [rawRoute,rawId,rawAgent]=location.hash.slice(1).split('/')
   const route=rawRoute==='tools'?'branch':!rawRoute && db.crews?.length?'crew':rawRoute
   const id=route==='overview'?null:rawId
   page=Object.hasOwn(labels,route)?route:'overview'
@@ -221,13 +222,16 @@ function render() {
   document.title=labels[page]+' · TNM.ai'
   if(page==='branch'){toolsPage().catch(()=>{$('#offline').hidden=false});return}
   if(page==='crew'){
-    const view=renderCrewPage(document,{crews:db.crews??[],id:rawId,queue:db.queue??[],now:Date.now()})
+    const view=renderCrewPage(document,{crews:db.crews??[],id:rawId,queue:db.queue??[],now:Date.now(),selected:rawAgent})
     main.replaceChildren(view)
     view.querySelector('.scene')?.append(art)
     return
   }
   if(page==='reports' && !id){morningPage();return}
-  if(page==='contracts')main.innerHTML=contracts()
+  if(page==='contracts'){
+    main.innerHTML=contracts()
+    if(db.nightContracts?.length)main.querySelector('.heading')?.after(renderNightContracts(document,db.nightContracts))
+  }
   else if(!run)main.innerHTML=header(labels[page],launch())+'<section class="panel detail"><h2>'+(id?'Run unavailable':'Start your first shift')+'</h2><p>Launch a scripted demo to see Omega reject a faulty patch and verify its replacement.</p>'+link('runs','View all runs','button')+'</section>'
   else if(page!=='overview' && !id){
     main.innerHTML=runList()
@@ -287,6 +291,23 @@ document.addEventListener('click',e=>{
     if(c && a==='crewreport')download(c.id+'-morning-report.md',c.report??'')
     if(c && a==='copydigest')navigator.clipboard.writeText(c.digest??'').then(()=>notify('Digest copied'),()=>notify('Copy failed. Select the text instead.'))
   }
+  if(a==='nightagent'){
+    // The choice lives in the address (#crew/<run>/<agent>) so the 3 second refresh keeps it. Pressing the same agent again closes it.
+    const b=e.target.closest('[data-do]')
+    const base='#crew/'+b.dataset.run
+    history.replaceState(null,'',location.hash===base+'/'+b.dataset.agent?base:base+'/'+b.dataset.agent)
+    const y=window.scrollY
+    render()
+    window.scrollTo(0,y)
+    main.querySelector('[data-do="nightagent"][data-agent="'+b.dataset.agent+'"]')?.focus()
+    $('#nightResults[data-agent]')?.scrollIntoView({block:'nearest'})
+  }
+  if(a==='nightcontract'){
+    const b=e.target.closest('[data-do]')
+    const {id,status}=b.dataset
+    b.disabled=true
+    void fetch('/api/night/contract',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,status})}).then(async r=>{const j=await r.json();if(!r.ok)throw Error(j.error);notify(status==='approved'?'Rule approved':'Rule rejected');await sync()}).catch(err=>{b.disabled=false;notify(err.message||'Could not save the decision')})
+  }
   if(a==='nightpatch'){
     const b=e.target.closest('[data-do]')
     fetch('/api/patch?run='+encodeURIComponent(b.dataset.run)+'&job='+encodeURIComponent(b.dataset.job)).then(async r=>{const j=await r.json();if(!r.ok)throw Error(j.error);return j}).then(({patch})=>{
@@ -318,6 +339,13 @@ document.addEventListener('click',e=>{
     modal(describe(ev)[2],'<p>'+esc(ev.role)+' · '+stamp(ev.at)+'</p><pre>'+esc(JSON.stringify(ev.data,null,2))+'</pre>')
   }
 })
+// A dot in "Results through the night" names its job on hover and on keyboard focus.
+const showDot=e=>{
+  const dot=e.target.closest?.('.chartDot'), out=$('#nightChartCaption')
+  if(dot&&out)out.textContent=dot.getAttribute('aria-label')
+}
+document.addEventListener('mouseover',showDot)
+document.addEventListener('focusin',showDot)
 dialog.onsubmit=async e=>{
   e.preventDefault()
   if(busy)return
