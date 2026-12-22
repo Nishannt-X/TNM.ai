@@ -64,7 +64,7 @@ const KIND_GUIDANCE = {
       'Do not change shop code or existing tests. If you find no real deviation, create no file and say "no bug found" in the summary; an honest empty result is a good result.'
     ],
     judged: 'Your new test file must fail on the current code by assertion, in the new file, while every other test passes. A reviewer then checks that the spec sentence really supports each failing test. Tests that pass prove nothing.',
-    suite: 'Run `node --test test/shop-*.test.mjs`: every test except your new file must pass, and your new file must fail by assertion.'
+    suite: 'Run `node --test test/shop-*.test.mjs`: every test except your new file must pass, and your new file must fail by assertion. A failing new test is your goal, so add `|| true` to any command that runs it, and do not try to make it pass.'
   },
   bugfix: {
     role: 'a fixer who repairs the cause of a defect',

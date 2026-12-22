@@ -277,6 +277,12 @@ export function parseResult(text) {
   }
 }
 
+// Tirion ends a session with an error when the last test command still fails. For a bug hunter that is the goal, and for
+// everyone else the independent checks decide, so a session that ended with an answer counts as an answer.
+function finishedEarly({ stdout = '', stderr = '', killed = false, code = 0 }) {
+  return code !== 0 && !killed && Boolean(stdout.trim()) && stderr.includes('stopped early') && !/quota exhausted|usage limit/i.test(stderr)
+}
+
 /**
  * Run one Tirion agent with real tools in `cwd`. mode 'read' denies Edit and Bash.
  * @param {string} prompt
@@ -287,11 +293,11 @@ export async function agent(prompt, { cwd, role = 'agent', mode = 'edit', timeou
   const text = await routed(role, async route => {
     let result = await router.run(prompt, route, { timeoutMs, maxBuffer: 8 << 20, agent: true, cwd, mode })
     // Strict permission mode cancels a session at its first refused command. The workspace is intact, so go on from there.
-    for (let i = 0; i < MAX_CONTINUES && !result.killed && result.stderr.includes('denied under fail-on-ask'); i++) {
+    for (let i = 0; i < MAX_CONTINUES && !result.killed && String(result.stderr).includes('denied under fail-on-ask'); i++) {
       router.onEvent('continued', { role, route: route.id, message: failureText(result) })
       result = await router.run(`${CONTINUE_NOTE}\n\n${prompt}`, route, { timeoutMs, maxBuffer: 8 << 20, agent: true, cwd, mode })
     }
-    return result
+    return finishedEarly(result) ? { ...result, code: 0 } : result
   }, true)
   return { text, result: parseResult(text) }
 }

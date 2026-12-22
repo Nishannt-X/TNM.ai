@@ -257,3 +257,12 @@ test('an agent session stopped by a refused command continues in its workspace, 
     assert.match(env2.events[0].message, /boom/)
   } finally { env2.cleanup() }
 })
+
+test('a session that Tirion ends early because tests still fail counts when it has an answer', async () => {
+  const { agent } = await import('../src/worker.mjs')
+  const early = { stdout: 'RESULT: {"summary":"found one"}', stderr: 'warning: stopped early because the check still fails', code: 1 }
+  const env = setup(() => early)
+  try { assert.equal((await agent('hunt', { cwd: '/tmp' })).result.summary, 'found one') } finally { env.cleanup() }
+  const env2 = setup(() => ({ ...early, stderr: early.stderr + '\nerror: quota exhausted; resets in 1h' }))
+  try { await assert.rejects(agent('hunt', { cwd: '/tmp' }), error => error.kind === 'quota') } finally { env2.cleanup() }
+})
