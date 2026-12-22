@@ -1,12 +1,223 @@
 [
-  { "id": "SHOP-1", "title": "Gift cards", "module": "shop/giftcards.mjs", "criteria": ["createGiftCard({ code, balance, expiresAt }) validates its input: integer balance above 0, non-empty code, otherwise ShopError BAD_GIFT_CARD", "redeem(card, amount, now) returns { card, used, remaining }: used is at most the balance, and the input card is never mutated", "Redeeming at or after expiresAt throws GIFT_CARD_EXPIRED", "refundTo(card, amount) adds the balance back and never goes above the original balance"] },
-  { "id": "SHOP-2", "title": "Loyalty points", "module": "shop/loyalty.mjs", "criteria": ["pointsFor(order) gives 1 point per whole dollar of subtotal minus discount, and double for members", "tierFor(points): bronze from 0, silver from 500, gold from 2000", "redeemPoints(points, wanted) works in blocks of 100, each worth 100 cents, and returns { points, cents }", "Asking for more than the balance throws NOT_ENOUGH_POINTS, and a wanted value that is not a positive multiple of 100 throws BAD_POINTS"] },
-  { "id": "SHOP-3", "title": "Low-stock reorder plan", "module": "shop/reorder.mjs", "criteria": ["reorderPlan(rows, { days, leadDays }) takes rows of { sku, available, soldLastDays, packSize }", "Daily rate is soldLastDays / days. A sku needs a reorder when available is less than rate * leadDays * 1.5", "The order quantity tops stock up to rate * leadDays * 3, rounded up to whole packs", "Rows are sorted by days of stock left, then sku. Skus with no sales are never reordered"] },
-  { "id": "SHOP-4", "title": "Quantity price breaks", "module": "shop/pricebreaks.mjs", "criteria": ["unitPrice(product, qty) uses product.breaks, a list of { minQty, price } in any order", "The best break with minQty <= qty wins, and without breaks the normal price applies", "A break that is dearer than the normal price is ignored", "lineTotal(product, qty) is unitPrice times qty"] },
-  { "id": "SHOP-5", "title": "Order search and paging", "module": "shop/ordersearch.mjs", "criteria": ["searchOrders(orders, { status, minTotal, maxTotal, from, to, text, page, pageSize }) combines all given filters. Totals are inclusive, from is inclusive, to is exclusive", "text matches the order id or any line sku, ignoring case", "Results are newest first, then by id. Returns { items, page, pages, total }", "pageSize is 1 to 100 and defaults to 20. A bad page or pageSize throws BAD_PAGE. A page past the end returns no items"] },
-  { "id": "SHOP-6", "title": "Fraud rules", "module": "shop/fraud.mjs", "criteria": ["scoreOrder(order, history, now) returns { score, reasons, action }", "HIGH_TOTAL adds 40 when total is above 5 times the customer's average paid order, with at least 3 past orders", "VELOCITY adds 30 for 3 or more orders in the last hour, not counting this one", "BIG_FIRST_ORDER adds 25 for a first order of 50000 cents or more", "action is approve below 40, review from 40, block from 70"] },
-  { "id": "SHOP-7", "title": "Product bundles", "module": "shop/bundles.mjs", "criteria": ["bundleDiscount(cart, catalog, bundles) takes bundles of { id, skus, price }", "Each complete set in the cart is charged at the bundle price, and each unit is used in one bundle at most", "Bundles that save the most per set are applied first, then by id", "A bundle that would cost more than its parts is never applied. Returns { discount, applied: [{ id, sets }] }"] },
-  { "id": "SHOP-8", "title": "Price history", "module": "shop/pricehistory.mjs", "criteria": ["recordPrice(history, sku, price, at) returns a new history, and an entry older than the latest one for that sku throws OUT_OF_ORDER", "priceAt(history, sku, at) gives the price in force at that moment, or null before the first entry", "lowestIn(history, sku, from, to) includes the price already in force at from", "Recording the same price twice in a row keeps a single entry"] },
-  { "id": "SHOP-9", "title": "Delivery estimates", "module": "shop/delivery.mjs", "criteria": ["estimateDelivery({ paidAt, express, holidays }) works in UTC days and returns { earliest, latest } as YYYY-MM-DD", "Orders paid at or after 15:00 UTC, on weekends or on holidays start on the next working day", "Standard takes 3 to 5 working days, express 1 to 2, counted after the start day", "Weekends and holidays never count as working days"] },
-  { "id": "SHOP-10", "title": "Bulk product import", "module": "shop/importer.mjs", "criteria": ["parseProducts(csv) reads the header sku,name,price,category,taxable, with columns in any order", "Quoted fields may contain commas, doubled quotes and newlines", "price is in dollars, such as 12.5, and becomes exact integer cents. More than 2 decimals is an error", "Returns { products, errors: [{ line, code }] }. Good rows are kept when others fail, and duplicate skus are reported as DUPLICATE_SKU"] }
+  {
+    "id": "SHOP-1",
+    "title": "Gift cards",
+    "module": "shop/giftcards.mjs",
+    "criteria": [
+      "createGiftCard({ code, balance, expiresAt }) validates its input: integer balance above 0, non-empty code, otherwise ShopError BAD_GIFT_CARD",
+      "redeem(card, amount, now) returns { card, used, remaining }: used is at most the balance, and the input card is never mutated",
+      "Redeeming at or after expiresAt throws GIFT_CARD_EXPIRED",
+      "refundTo(card, amount) adds the balance back and never goes above the original balance"
+    ]
+  },
+  {
+    "id": "SHOP-2",
+    "title": "Loyalty points",
+    "module": "shop/loyalty.mjs",
+    "criteria": [
+      "pointsFor(order) gives 1 point per whole dollar of subtotal minus discount, and double for members",
+      "tierFor(points): bronze from 0, silver from 500, gold from 2000",
+      "redeemPoints(points, wanted) works in blocks of 100, each worth 100 cents, and returns { points, cents }",
+      "Asking for more than the balance throws NOT_ENOUGH_POINTS, and a wanted value that is not a positive multiple of 100 throws BAD_POINTS"
+    ]
+  },
+  {
+    "id": "SHOP-3",
+    "title": "Low-stock reorder plan",
+    "module": "shop/reorder.mjs",
+    "criteria": [
+      "reorderPlan(rows, { days, leadDays }) takes rows of { sku, available, soldLastDays, packSize }",
+      "Daily rate is soldLastDays / days. A sku needs a reorder when available is less than rate * leadDays * 1.5",
+      "The order quantity tops stock up to rate * leadDays * 3, rounded up to whole packs",
+      "Rows are sorted by days of stock left, then sku. Skus with no sales are never reordered"
+    ]
+  },
+  {
+    "id": "SHOP-4",
+    "title": "Quantity price breaks",
+    "module": "shop/pricebreaks.mjs",
+    "criteria": [
+      "unitPrice(product, qty) uses product.breaks, a list of { minQty, price } in any order",
+      "The best break with minQty <= qty wins, and without breaks the normal price applies",
+      "A break that is dearer than the normal price is ignored",
+      "lineTotal(product, qty) is unitPrice times qty"
+    ]
+  },
+  {
+    "id": "SHOP-5",
+    "title": "Order search and paging",
+    "module": "shop/ordersearch.mjs",
+    "criteria": [
+      "searchOrders(orders, { status, minTotal, maxTotal, from, to, text, page, pageSize }) combines all given filters. Totals are inclusive, from is inclusive, to is exclusive",
+      "text matches the order id or any line sku, ignoring case",
+      "Results are newest first, then by id. Returns { items, page, pages, total }",
+      "pageSize is 1 to 100 and defaults to 20. A bad page or pageSize throws BAD_PAGE. A page past the end returns no items"
+    ]
+  },
+  {
+    "id": "SHOP-6",
+    "title": "Fraud rules",
+    "module": "shop/fraud.mjs",
+    "criteria": [
+      "scoreOrder(order, history, now) returns { score, reasons, action }",
+      "HIGH_TOTAL adds 40 when total is above 5 times the customer's average paid order, with at least 3 past orders",
+      "VELOCITY adds 30 for 3 or more orders in the last hour, not counting this one",
+      "BIG_FIRST_ORDER adds 25 for a first order of 50000 cents or more",
+      "action is approve below 40, review from 40, block from 70"
+    ]
+  },
+  {
+    "id": "SHOP-7",
+    "title": "Product bundles",
+    "module": "shop/bundles.mjs",
+    "criteria": [
+      "bundleDiscount(cart, catalog, bundles) takes bundles of { id, skus, price }",
+      "Each complete set in the cart is charged at the bundle price, and each unit is used in one bundle at most",
+      "Bundles that save the most per set are applied first, then by id",
+      "A bundle that would cost more than its parts is never applied. Returns { discount, applied: [{ id, sets }] }"
+    ]
+  },
+  {
+    "id": "SHOP-8",
+    "title": "Price history",
+    "module": "shop/pricehistory.mjs",
+    "criteria": [
+      "recordPrice(history, sku, price, at) returns a new history, and an entry older than the latest one for that sku throws OUT_OF_ORDER",
+      "priceAt(history, sku, at) gives the price in force at that moment, or null before the first entry",
+      "lowestIn(history, sku, from, to) includes the price already in force at from",
+      "Recording the same price twice in a row keeps a single entry"
+    ]
+  },
+  {
+    "id": "SHOP-9",
+    "title": "Delivery estimates",
+    "module": "shop/delivery.mjs",
+    "criteria": [
+      "estimateDelivery({ paidAt, express, holidays }) works in UTC days and returns { earliest, latest } as YYYY-MM-DD",
+      "Orders paid at or after 15:00 UTC, on weekends or on holidays start on the next working day",
+      "Standard takes 3 to 5 working days, express 1 to 2, counted after the start day",
+      "Weekends and holidays never count as working days"
+    ]
+  },
+  {
+    "id": "SHOP-10",
+    "title": "Bulk product import",
+    "module": "shop/importer.mjs",
+    "criteria": [
+      "parseProducts(csv) reads the header sku,name,price,category,taxable, with columns in any order",
+      "Quoted fields may contain commas, doubled quotes and newlines",
+      "price is in dollars, such as 12.5, and becomes exact integer cents. More than 2 decimals is an error",
+      "Returns { products, errors: [{ line, code }] }. Good rows are kept when others fail, and duplicate skus are reported as DUPLICATE_SKU"
+    ]
+  },
+  {
+    "id": "SHOP-11",
+    "title": "Pay with gift cards",
+    "module": "shop/payments.mjs",
+    "criteria": [
+      "planPayment({ total, giftCards, now }) uses gift cards in order of soonest expiry, then code, and returns { fromCards: [{ code, amount }], card } where card is what is left to charge",
+      "Expired and empty cards are skipped and never listed in fromCards",
+      "The parts always add up exactly to total, and no gift card is mutated",
+      "A negative or non-integer total throws ShopError BAD_AMOUNT"
+    ]
+  },
+  {
+    "id": "SHOP-12",
+    "title": "Return policy",
+    "module": "shop/returns.mjs",
+    "criteria": [
+      "canReturn(order, sku, now, { windowDays = 30, finalSale = [] }) returns { allowed, reason } and reads the delivery time from order.history",
+      "Allowed while now is at most windowDays full days after delivery, inclusive of the last millisecond. Later is WINDOW_CLOSED",
+      "Orders that were not delivered give NOT_DELIVERED, unknown skus give NOT_IN_ORDER, and final sale skus give FINAL_SALE",
+      "When several reasons apply, the order is NOT_DELIVERED, NOT_IN_ORDER, FINAL_SALE, WINDOW_CLOSED"
+    ]
+  },
+  {
+    "id": "SHOP-13",
+    "title": "Split shipments",
+    "module": "shop/shipments.mjs",
+    "criteria": [
+      "planShipments(lines, stockByWarehouse) assigns every unit to a warehouse and returns [{ warehouse, items: [{ sku, qty }] }]",
+      "It uses one warehouse when one can send everything, otherwise as few warehouses as possible. Ties go to the first name in alphabetical order",
+      "If the stock of all warehouses together is not enough, it throws OUT_OF_STOCK with the sku",
+      "The inputs are never mutated, and repeated skus in lines are added together"
+    ]
+  },
+  {
+    "id": "SHOP-14",
+    "title": "Invoices",
+    "module": "shop/invoice.mjs",
+    "criteria": [
+      "buildInvoice(order, { number, issuedAt }) returns { number, issuedAt, rows, subtotal, discount, tax, shipping, total } with amounts taken from the order",
+      "rows has one entry per order line with sku, qty and paid, and their paid amounts plus tax plus shipping add up exactly to total",
+      "renderInvoice(invoice) returns plain text with one row per line and amounts written by money.format",
+      "Only paid, shipped or delivered orders can be invoiced, otherwise NOT_INVOICEABLE"
+    ]
+  },
+  {
+    "id": "SHOP-15",
+    "title": "Subscriptions",
+    "module": "shop/subscriptions.mjs",
+    "criteria": [
+      "nextRenewals(sub, count) returns the next renewal times in UTC for { startedAt, every: 'week' | 'month' | 'year' }",
+      "Monthly and yearly renewals keep the original day of the month and use the last day of shorter months, so 31 January renews on 28 or 29 February and then on 31 March",
+      "pause(sub, at) and resume(sub, at) return new subscriptions, and a paused subscription has no renewals",
+      "prorate({ price, from, to, at }) returns the unused part in cents, rounded half up, and never less than 0 or more than price"
+    ]
+  },
+  {
+    "id": "SHOP-16",
+    "title": "Wishlist alerts",
+    "module": "shop/wishlist.mjs",
+    "criteria": [
+      "alertsFor(wishes, catalog, stock) takes wishes of { customer, sku, targetPrice? } and returns { customer, sku, reason } for each match",
+      "PRICE_DROP when the price is at or below targetPrice, and BACK_IN_STOCK when the wish has wasOut and stock is above 0. PRICE_DROP wins when both apply",
+      "A customer gets at most one alert per sku, and skus that are gone from the catalog are skipped",
+      "Alerts are sorted by customer, then sku"
+    ]
+  },
+  {
+    "id": "SHOP-17",
+    "title": "Sales tax by region",
+    "module": "shop/taxregions.mjs",
+    "criteria": [
+      "taxForRegion(lines, region, table) supports rates per category with a default, and amounts exempt below a threshold per line",
+      "Each category's taxable amount is added up and rounded once per category",
+      "An unknown region throws UNKNOWN_REGION, and a rate of 0 is valid",
+      "Returns { tax, byCategory }, where tax is exactly the sum of byCategory"
+    ]
+  },
+  {
+    "id": "SHOP-18",
+    "title": "Customer order summary",
+    "module": "shop/customers.mjs",
+    "criteria": [
+      "customerSummary(orders, now) returns { orders, spent, refunded, average, firstAt, lastAt, segment }, ignoring pending and cancelled orders",
+      "segment is NEW with 1 order or fewer, LAPSED when the last order is more than 180 days old, VIP with 10 or more orders or 100000 cents or more net spent, otherwise REGULAR. LAPSED wins over VIP",
+      "average is net spent per order, rounded half up, and 0 without orders",
+      "The input order list may be in any order and is never mutated"
+    ]
+  },
+  {
+    "id": "SHOP-19",
+    "title": "Stock movement ledger",
+    "module": "shop/ledger.mjs",
+    "criteria": [
+      "append(ledger, { sku, change, reason, at }) returns a new ledger and rejects a change of 0 or a non-integer with BAD_CHANGE",
+      "stockAt(ledger, sku, at) adds up all changes up to and including that moment",
+      "append throws NEGATIVE_STOCK when the stock would drop below 0 at any moment from the entry onwards, also when an older entry is added late",
+      "reconcile(ledger, counts, at) returns the corrections needed to match a physical count, sorted by sku, leaving out skus that already match"
+    ]
+  },
+  {
+    "id": "SHOP-20",
+    "title": "Checkout price explanation",
+    "module": "shop/explain.mjs",
+    "criteria": [
+      "explainOrder(order) returns lines of { label, amount } that add up exactly to order.total",
+      "It lists items, then discount as a negative amount, then tax, then shipping, and leaves out parts that are 0 except items",
+      "A free shipping order gets { label: 'Free shipping', amount: 0 }",
+      "render(explanation) aligns the amounts to the right using money.format"
+    ]
+  }
 ]
