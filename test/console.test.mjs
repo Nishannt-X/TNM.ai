@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
-import { lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { cpSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { request } from 'node:http'
 import { join, resolve } from 'node:path'
 import { setImmediate } from 'node:timers/promises'
@@ -55,7 +55,7 @@ async function fixture(t, services) {
       }, async res => {
         let text = ''
         for await (const chunk of res) text += chunk
-        accept({ status: res.statusCode, headers: res.headers, body: text.startsWith('//') ? null : JSON.parse(text), text })
+        accept({ status: res.statusCode, headers: res.headers, body: String(res.headers['content-type']).includes('json') ? JSON.parse(text) : null, text })
       })
       req.on('error', reject)
       req.end(typeof body === 'string' ? body : JSON.stringify(body))
@@ -785,4 +785,20 @@ test('POST /api/night/contract decides a waiting rule once, with the same protec
   writeFileSync(join(real, 'contracts.json'), JSON.stringify([rule('C8')]))
   symlinkSync(real, jam)
   assert.equal((await send({ id: 'C8', status: 'approved' })).status, 404)
+})
+
+test('every module the page imports is served', async t => {
+  const { call, root } = await fixture(t)
+  cpSync('src/ui', resolve(root, '../src/ui'), { recursive: true })
+  const seen = new Set()
+  const queue = ['app.js']
+  while (queue.length) {
+    const name = queue.pop()
+    if (seen.has(name)) continue
+    seen.add(name)
+    const response = await call('/' + name).catch(error => ({ status: 'unreadable: ' + error.message, text: '' }))
+    assert.equal(response.status, 200, name + ' is imported by the page but not served')
+    for (const match of response.text.matchAll(/from '\.\/([\w-]+\.js)'/g)) queue.push(match[1])
+  }
+  assert.ok(seen.size > 6)
 })

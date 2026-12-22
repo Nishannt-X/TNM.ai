@@ -28,6 +28,7 @@ const sha256 = text => createHash('sha256').update(text).digest('hex')
 const assets = new Map([
   ['/', ['index.html', 'text/html']], ['/app.js', ['app.js', 'text/javascript']],
   ['/tool-status.js', ['tool-status.js', 'text/javascript']],
+  ['/history-format.js', ['history-format.js', 'text/javascript']], ['/history-view.js', ['history-view.js', 'text/javascript']],
   ['/crew-format.js', ['crew-format.js', 'text/javascript']], ['/crew-view.js', ['crew-view.js', 'text/javascript']],
   ['/night-format.js', ['night-format.js', 'text/javascript']], ['/night-view.js', ['night-view.js', 'text/javascript']],
   ['/sky.js', ['sky.js', 'text/javascript']], ['/style.css', ['style.css', 'text/css']]
