@@ -134,23 +134,52 @@ export function tirionBinary(dirs = TIRION_DIRS) {
   return dirs.map(dir => join(dir, 'tirion')).find(file => existsSync(file)) ?? join(dirs[0], 'tirion')
 }
 
-async function defaultRun(prompt, route, { timeoutMs, maxBuffer }) {
-  const cwd = await mkdtemp(join(tmpdir(), 'tnm-tirion-'))
+const AGENT_TIMEOUT_MS = 12 * 60 * 1000
+
+// Arguments for a Tirion agent that works with real tools inside one workspace. Exported for tests.
+export function agentArgs(prompt, route, mode = 'edit') {
+  return [
+    '--prompt', prompt, '--no-subagents', '--ephemeral', '--access', 'workspace', '--shell-sandbox', 'required',
+    '--prompt-permission-mode', 'auto-approve-ask', '--max-model-requests', '45',
+    ...(mode === 'read' ? ['--deny-tool', 'Edit', '--deny-tool', 'Bash'] : []),
+    ...route.args
+  ]
+}
+
+// The agent's shell must find this Node first, so `node` in its commands is the one running the crew.
+export function agentEnv(route, { HOME, USER, LOGNAME } = process.env) {
+  return { PATH: [dirname(process.execPath), ...FIXED_PATH.split(':')].join(':'), HOME, USER, LOGNAME, TMPDIR: tmpdir(), ...route.env }
+}
+
+function spawnTirion(binary, args, { cwd, env, timeoutMs, maxBuffer }) {
+  return new Promise(resolve => {
+    execFile(binary, args, { cwd, env, timeout: timeoutMs, killSignal: 'SIGKILL', maxBuffer },
+      (error, stdout, stderr) => resolve({ stdout: String(stdout ?? ''), stderr: String(stderr ?? ''), killed: Boolean(error?.killed), code: error ? (error.code ?? 1) : 0 }))
+  })
+}
+
+/**
+ * @param {string} prompt
+ * @param {{ args: string[], env?: object }} route
+ * @param {{ timeoutMs?: number, maxBuffer?: number, agent?: boolean, cwd?: string, mode?: string, binary?: string }} options
+ */
+export async function defaultRun(prompt, route, { timeoutMs, maxBuffer, agent = false, cwd, mode = 'edit', binary = tirionBinary() }) {
+  if (agent) return spawnTirion(binary, agentArgs(prompt, route, mode), { cwd, env: agentEnv(route), timeoutMs, maxBuffer })
+  const scratch = await mkdtemp(join(tmpdir(), 'tnm-tirion-'))
   try {
     const { HOME, USER, LOGNAME } = process.env
-    return await new Promise(resolve => {
-      execFile(tirionBinary(), [
-        '--prompt', prompt, '--deny-tool', '*', '--no-subagents',
-        '--prompt-permission-mode', 'fail-on-ask', '--ephemeral', ...route.args
-      ], { cwd, env: { PATH: FIXED_PATH, HOME, USER, LOGNAME, TMPDIR: cwd, ...route.env }, timeout: timeoutMs, killSignal: 'SIGKILL', maxBuffer },
-      (error, stdout, stderr) => resolve({ stdout: String(stdout ?? ''), stderr: String(stderr ?? ''), killed: Boolean(error?.killed), code: error ? (error.code ?? 1) : 0 }))
-    })
+    return await spawnTirion(binary, [
+      '--prompt', prompt, '--deny-tool', '*', '--no-subagents',
+      '--prompt-permission-mode', 'fail-on-ask', '--ephemeral', ...route.args
+    ], { cwd: scratch, env: { PATH: FIXED_PATH, HOME, USER, LOGNAME, TMPDIR: scratch, ...route.env }, timeoutMs, maxBuffer })
   } finally {
-    await rm(cwd, { recursive: true, force: true })
+    await rm(scratch, { recursive: true, force: true })
   }
 }
 
-export async function ask(prompt, { role = 'agent', timeoutMs = 240000, maxBuffer = 1 << 20 } = {}) {
+// One routing loop for ask() and agent(): skips parked routes, classifies each outcome, parks failures,
+// records usage and fails over. `call(route)` runs one request and returns the raw process result.
+async function routed(role, call) {
   const attempts = []
   for (const route of router.routes) {
     const park = router.parked[route.id]
@@ -159,12 +188,7 @@ export async function ask(prompt, { role = 'agent', timeoutMs = 240000, maxBuffe
       continue
     }
     const started = router.now()
-    let result = await router.run(NO_TOOLS + prompt, route, { timeoutMs, maxBuffer })
-    if (classify(result).kind === 'ok' && isToolAttempt(result.stdout)) {
-      router.onEvent('tool_attempt', { role, route: route.id })
-      result = await router.run(NO_TOOLS + 'Your previous reply tried to call tools, which do not exist here. Reply with the final answer text only.\n' + prompt, route, { timeoutMs, maxBuffer })
-      if (isToolAttempt(result.stdout)) result = { ...result, stdout: '' }
-    }
+    const result = await call(route)
     const verdict = classify(result, router.now())
     const ms = router.now() - started
     if (verdict.usage) router.usage.push({ ...verdict.usage, route: route.id, role })
@@ -184,6 +208,75 @@ export async function ask(prompt, { role = 'agent', timeoutMs = 240000, maxBuffe
   const kinds = new Set(attempts.map(a => a.kind))
   const kind = kinds.size === 1 ? [...kinds][0] : (attempts.every(a => ['parked', 'quota', 'rate_limit'].includes(a.kind)) ? 'quota' : 'failed')
   throw new RouterError(kind === 'parked' ? 'quota' : kind, `Tirion unavailable on every route (${attempts.map(a => a.route + ':' + a.kind).join(', ')})`, attempts)
+}
+
+export async function ask(prompt, { role = 'agent', timeoutMs = 240000, maxBuffer = 1 << 20 } = {}) {
+  return routed(role, async route => {
+    let result = await router.run(NO_TOOLS + prompt, route, { timeoutMs, maxBuffer })
+    if (classify(result).kind === 'ok' && isToolAttempt(result.stdout)) {
+      router.onEvent('tool_attempt', { role, route: route.id })
+      result = await router.run(NO_TOOLS + 'Your previous reply tried to call tools, which do not exist here. Reply with the final answer text only.\n' + prompt, route, { timeoutMs, maxBuffer })
+      if (isToolAttempt(result.stdout)) result = { ...result, stdout: '' }
+    }
+    return result
+  })
+}
+
+function balancedJson(text) {
+  const open = text[0]
+  const close = open === '{' ? '}' : ']'
+  let depth = 0
+  let inString = false
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]
+    if (inString) {
+      if (ch === '\\') i++
+      else if (ch === '"') inString = false
+    } else if (ch === '"') {
+      inString = true
+    } else if (ch === open) {
+      depth++
+    } else if (ch === close && --depth === 0) {
+      return text.slice(0, i + 1)
+    }
+  }
+  return null
+}
+
+/**
+ * Parse the JSON after the last line that starts with `RESULT:`. The JSON may sit in a code fence or
+ * span several lines. Returns null when there is no such line or the JSON is not an object. Never throws.
+ */
+export function parseResult(text) {
+  try {
+    const lines = String(text ?? '').split('\n')
+    let at = lines.length - 1
+    while (at >= 0 && !lines[at].trimStart().startsWith('RESULT:')) at--
+    if (at < 0) return null
+    let rest = [lines[at].trimStart().slice('RESULT:'.length), ...lines.slice(at + 1)].join('\n').trimStart()
+    if (rest.startsWith('```')) {
+      const newline = rest.indexOf('\n')
+      rest = newline === -1 ? '' : rest.slice(newline + 1).trimStart()
+    }
+    if (rest[0] !== '{' && rest[0] !== '[') return null
+    const json = balancedJson(rest)
+    if (!json) return null
+    const value = JSON.parse(json)
+    return value && typeof value === 'object' ? value : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Run one Tirion agent with real tools in `cwd`. mode 'read' denies Edit and Bash.
+ * @param {string} prompt
+ * @param {{ cwd: string, role?: string, mode?: 'edit' | 'read', timeoutMs?: number }} options
+ * @returns {Promise<{ text: string, result: any }>}
+ */
+export async function agent(prompt, { cwd, role = 'agent', mode = 'edit', timeoutMs = AGENT_TIMEOUT_MS }) {
+  const text = await routed(role, route => router.run(prompt, route, { timeoutMs, maxBuffer: 8 << 20, agent: true, cwd, mode }))
+  return { text, result: parseResult(text) }
 }
 
 export function scout(source) {

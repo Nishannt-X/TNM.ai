@@ -115,3 +115,127 @@ test('tirionBinary resolves an absolute path', async () => {
   assert.equal(tirionBinary(['/nonexistent-tnm']), '/nonexistent-tnm/tirion')
   assert.equal(tirionBinary(['/nonexistent-tnm', '/usr/bin']).startsWith('/'), true)
 })
+
+// ---------- agent(): Tirion with real tools in a workspace ----------
+
+import { chmodSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs'
+import { dirname } from 'node:path'
+import { agent, agentArgs, agentEnv, defaultRun, parseResult } from '../src/worker.mjs'
+
+const RESULT_LINE = 'RESULT: {"summary": "done", "bugs": []}'
+
+function restoreRouter() {
+  configureRouter({ routes: [{ id: 'tirion-claude-sonnet', env: { TIRION_BUILD_PROVIDER_PROFILE: 'claude_code' }, args: ['--build-base-model', 'claude-sonnet-5-5'] }], stateFile: '', now: () => Date.now() })
+}
+
+test('agent runs through the router and parses the RESULT line', async () => {
+  const seen = []
+  const env = setup((id, n, prompt) => { seen.push(prompt); return { stdout: `All done.\n${RESULT_LINE}\n`, stderr: DONE, code: 0 } })
+  try {
+    const out = await agent('fix the bug', { cwd: env.dir, role: 'fixer', mode: 'edit' })
+    assert.deepEqual(out.result, { summary: 'done', bugs: [] })
+    assert.match(out.text, /All done/)
+    // no NO_TOOLS preamble: the agent has tools
+    assert.equal(seen[0], 'fix the bug')
+    assert.deepEqual(env.events.map(e => e.event), ['call'])
+    assert.equal(env.events[0].role, 'fixer')
+    assert.equal(env.events[0].model, 'claude-sonnet-5-5')
+    assert.equal(routerStatus().usage.calls >= 1, true)
+  } finally { env.cleanup(); restoreRouter() }
+})
+
+test('agent passes cwd, mode and the 12 minute default timeout to the runner', async () => {
+  const opts = []
+  const dir = mkdtempSync(join(tmpdir(), 'tnm-agent-'))
+  configureRouter({ routes, stateFile: '', run: async (prompt, route, o) => { opts.push(o); return { stdout: 'ok', stderr: DONE, code: 0 } } })
+  try {
+    await agent('x', { cwd: dir, mode: 'read' })
+    await agent('y', { cwd: dir, timeoutMs: 5000 })
+    assert.equal(opts[0].cwd, dir)
+    assert.equal(opts[0].mode, 'read')
+    assert.equal(opts[0].agent, true)
+    assert.equal(opts[0].timeoutMs, 12 * 60 * 1000)
+    assert.equal(opts[1].mode, 'edit')
+    assert.equal(opts[1].timeoutMs, 5000)
+  } finally { rmSync(dir, { recursive: true, force: true }); restoreRouter() }
+})
+
+test('agent shares failover and parking with ask, without tool retries', async () => {
+  const env = setup((id, n, prompt) => id === 'a' ? { stdout: '', stderr: QUOTA, code: 1 } : { stdout: prompt.startsWith('You have no tools') ? 'fine' : '<invoke name="glob">\nRESULT: {"summary": "s"}', stderr: DONE, code: 0 })
+  try {
+    const out = await agent('work', { cwd: env.dir })
+    assert.equal(out.result.summary, 's')
+    assert.deepEqual(env.events.map(e => e.event), ['failover', 'call'])
+    // a pseudo tool call in the answer is not retried for agents
+    assert.equal(env.calls.length, 2)
+    // the park written by agent() is honoured by ask()
+    await ask('again')
+    assert.equal(env.calls.filter(c => c.route === 'a').length, 1)
+    assert.equal(routerStatus().routes[0].reason, 'quota')
+  } finally { env.cleanup(); restoreRouter() }
+})
+
+test('agent throws RouterError with its kind when every route fails', async () => {
+  const env = setup(() => ({ stdout: '', stderr: QUOTA, code: 1 }))
+  try {
+    await assert.rejects(agent('x', { cwd: env.dir }), error => error instanceof RouterError && error.kind === 'quota')
+    await assert.rejects(agent('x', { cwd: env.dir }), error => error.kind === 'quota' && error.attempts.every(a => a.kind === 'parked'))
+  } finally { env.cleanup(); restoreRouter() }
+  const env2 = setup(() => ({ killed: true }))
+  try {
+    await assert.rejects(agent('x', { cwd: env2.dir }), error => error.kind === 'timeout')
+  } finally { env2.cleanup(); restoreRouter() }
+})
+
+test('agentArgs builds the Tirion command line for edit and read modes', () => {
+  const route = { args: ['--build-base-model', 'm'] }
+  assert.deepEqual(agentArgs('P', route, 'edit'), [
+    '--prompt', 'P', '--no-subagents', '--ephemeral', '--access', 'workspace', '--shell-sandbox', 'required',
+    '--prompt-permission-mode', 'auto-approve-ask', '--max-model-requests', '45', '--build-base-model', 'm'
+  ])
+  const read = agentArgs('P', route, 'read')
+  assert.deepEqual(read.slice(-6), ['--deny-tool', 'Edit', '--deny-tool', 'Bash', '--build-base-model', 'm'])
+  assert.equal(agentArgs('P', route).includes('--deny-tool'), false)
+})
+
+test('agentEnv puts this Node first on PATH', () => {
+  const env = agentEnv({ env: { X: '1' } }, { HOME: '/h', USER: 'u', LOGNAME: 'l' })
+  assert.equal(env.PATH.split(':')[0], dirname(process.execPath))
+  assert.equal(env.HOME, '/h')
+  assert.equal(env.X, '1')
+  assert.equal(env.PATH.includes('/usr/bin'), true)
+})
+
+test('defaultRun launches the agent in cwd with the agent arguments and Node first on PATH', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'tnm-fake-tirion-'))
+  try {
+    const work = join(dir, 'work')
+    mkdirSync(work)
+    const binary = join(dir, 'tirion')
+    writeFileSync(binary, '#!/bin/sh\nprintf "PWD:%s\\n" "$PWD"\nprintf "PATH:%s\\n" "$PATH"\nfor a in "$@"; do printf "ARG:%s\\n" "$a"; done\n')
+    chmodSync(binary, 0o755)
+    const out = await defaultRun('hello', { args: ['--route-flag'], env: { ROUTE_ENV: 'yes' } }, { agent: true, cwd: work, mode: 'read', timeoutMs: 10000, maxBuffer: 1 << 20, binary })
+    assert.equal(out.code, 0)
+    const lines = out.stdout.split('\n')
+    assert.equal(realpathSync(lines.find(l => l.startsWith('PWD:')).slice(4)), realpathSync(work))
+    assert.equal(lines.find(l => l.startsWith('PATH:')).slice(5).split(':')[0], dirname(process.execPath))
+    const args = lines.filter(l => l.startsWith('ARG:')).map(l => l.slice(4))
+    assert.deepEqual(args, agentArgs('hello', { args: ['--route-flag'] }, 'read'))
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('parseResult takes the last RESULT line and never throws', () => {
+  assert.deepEqual(parseResult('x\nRESULT: {"a": 1}\nmore\nRESULT: {"a": 2}\n'), { a: 2 })
+  assert.deepEqual(parseResult('RESULT: {"a": {"b": [1, 2]}} trailing text'), { a: { b: [1, 2] } })
+  // fenced
+  assert.deepEqual(parseResult('done\nRESULT:\n```json\n{"summary": "s", "bugs": []}\n```\n'), { summary: 's', bugs: [] })
+  assert.deepEqual(parseResult('RESULT: ```json\n{"a": 1}\n```'), { a: 1 })
+  // spans lines, braces inside strings
+  assert.deepEqual(parseResult('RESULT: {\n  "summary": "has } and { braces",\n  "bugs": [\n    {"title": "t"}\n  ]\n}\n'), { summary: 'has } and { braces', bugs: [{ title: 't' }] })
+  assert.deepEqual(parseResult('  RESULT: {"indented": true}'), { indented: true })
+  // the last RESULT line wins even when it is broken
+  assert.equal(parseResult('RESULT: {"a": 1}\nRESULT: {broken'), null)
+  for (const bad of ['', 'no result here', 'RESULT:', 'RESULT: not json', 'RESULT: {"a": ', 'RESULT: 42', 'RESULT: "s"', 'the RESULT: {"a": 1} is inline', null, undefined, 7]) {
+    assert.equal(parseResult(bad), null)
+  }
+})
