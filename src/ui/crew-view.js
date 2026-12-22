@@ -1,5 +1,5 @@
 // Night Shift view. Builds DOM nodes with createElement/textContent only: run data is never parsed as HTML.
-import { agentCards, feed, heroStats, omegaFacts, parseMarkdown, pickCrew, pulse, queueView, routeRows, routerTotals, compact, money, shiftClock, stamp } from './crew-format.js'
+import { agentCards, feed, handoffCounts, handoffRows, heroStats, morningKpis, morningProblems, morningStatus, morningVerdict, omegaFacts, parseMarkdown, pickCrew, proofRows, pulse, queueView, routeRows, routerTotals, compact, money, shiftClock, stamp, when } from './crew-format.js'
 
 const SVG = 'http://www.w3.org/2000/svg'
 
@@ -138,12 +138,13 @@ function digestCard(doc, crew) {
     h(doc, 'p', { text: 'Paste into Slack or email. Approval never pushes or merges.' }))
 }
 
-export function renderQueue(doc, queue, { runId = null, title = 'Morning review queue' } = {}) {
-  const rows = (queue ?? []).map((item, index) => ({ item, index })).filter(({ item }) => !runId || item.runId === runId)
+export function renderQueue(doc, queue, { runId = null, title = 'Morning review queue', pendingOnly = false, empty = 'No drafts yet. Verified fixes and mutation-proven tests land here.' } = {}) {
+  const rows = (queue ?? []).map((item, index) => ({ item, index }))
+    .filter(({ item }) => (!runId || item.runId === runId) && (!pendingOnly || item.status === 'pending_approval'))
   const pending = rows.filter(({ item }) => item.status === 'pending_approval' && !item.decision).length
   const section = h(doc, 'section', { class: 'panel list queuePanel' },
     h(doc, 'div', { class: 'panelHead' }, h(doc, 'h2', { text: title }), tag(doc, pending + ' pending', pending ? 'amber' : 'green')))
-  if (!rows.length) section.append(h(doc, 'p', { class: 'empty', text: 'No drafts yet. Verified fixes and mutation-proven tests land here.' }))
+  if (!rows.length) section.append(h(doc, 'p', { class: 'empty', text: empty }))
   for (const { item, index } of rows) {
     const view = queueView(item)
     section.append(h(doc, 'div', { class: 'qRow' },
@@ -161,14 +162,20 @@ export function renderQueue(doc, queue, { runId = null, title = 'Morning review 
   return section
 }
 
+// The current run is always visible; every other run sits in a closed native <details>.
 function picker(doc, crews, crew) {
   if (crews.length < 2) return null
-  return h(doc, 'div', { class: 'crewPicker', role: 'navigation', 'aria-label': 'Night shifts' }, crews.map(c =>
-    h(doc, 'a', { href: '#crew/' + c.id, 'aria-current': c.id === crew.id ? 'page' : null, text: c.name })))
+  const link = c => h(doc, 'a', { href: '#crew/' + c.id, 'aria-current': c.id === crew.id ? 'page' : null, text: c.name })
+  const past = crews.filter(c => c.id !== crew.id)
+  return h(doc, 'div', { class: 'crewPicker', role: 'navigation', 'aria-label': 'Night shifts' },
+    link(crew),
+    h(doc, 'details', { class: 'pastRuns' },
+      h(doc, 'summary', { text: 'Past runs (' + past.length + ')' }),
+      h(doc, 'div', { class: 'pastList' }, past.map(link))))
 }
 
 export function renderCrewPage(doc, { crews, id = null, queue = [], now = Date.now() }) {
-  const crew = pickCrew(crews, id)
+  const crew = pickCrew(crews, id, now)
   if (!crew) return h(doc, 'section', { class: 'panel detail' }, h(doc, 'h2', { text: 'No night shift yet' }),
     h(doc, 'p', { text: 'Start one with: node src/night-shift.mjs RUN_NAME --hours 6' }))
   return h(doc, 'div', { class: 'crewPage', 'data-crew': crew.id },
@@ -177,6 +184,89 @@ export function renderCrewPage(doc, { crews, id = null, queue = [], now = Date.n
     board(doc, crew),
     h(doc, 'div', { class: 'columns' }, timeline(doc, crew), h(doc, 'aside', {}, routerCard(doc, crew, now), omegaCard(doc, crew), digestCard(doc, crew))),
     h(doc, 'div', { class: 'columns' }, reportPanel(doc, crew), h(doc, 'aside', {}, renderQueue(doc, queue, { runId: crew.id, title: 'Review queue' }))))
+}
+
+// ---------- Morning report: what a person opens after the night shift ----------
+
+const section = (doc, cls, title, ...kids) => h(doc, 'section', { class: 'panel morningSection ' + cls },
+  h(doc, 'div', { class: 'panelHead' }, h(doc, 'h2', { text: title })), h(doc, 'div', { class: 'morningBody' }, kids))
+
+function morningHeader(doc, crew, now) {
+  const status = morningStatus(crew, now)
+  return h(doc, 'section', { class: 'panel morningHead' },
+    h(doc, 'div', { class: 'row' },
+      h(doc, 'span', { class: 'tag ' + status.tone, id: 'morningStatus' }, h(doc, 'i'), h(doc, 'b', { text: status.label })),
+      h(doc, 'span', { class: 'runName', text: crew.name })),
+    h(doc, 'h1', { text: 'Morning report' }),
+    h(doc, 'p', { class: 'verdict', text: morningVerdict(crew) }),
+    h(doc, 'div', { class: 'whenRow' },
+      fact(doc, 'Started', when(crew.started)),
+      fact(doc, status.endLabel, when(status.endAt))))
+}
+
+function kpiTiles(doc, crew) {
+  return h(doc, 'div', { class: 'kpis' }, morningKpis(crew).map(k => h(doc, 'div', { class: 'kpi ' + k.tone },
+    h(doc, 'strong', { text: k.value }), h(doc, 'span', { text: k.label }), k.note ? h(doc, 'small', { text: k.note }) : null)))
+}
+
+function problemsSection(doc, crew, queue) {
+  const rows = morningProblems(crew, queue)
+  return section(doc, 'problems', 'What went wrong', rows.length
+    ? h(doc, 'ul', { class: 'problemList' }, rows.map(r => h(doc, 'li', { class: 'problem ' + r.tone },
+      h(doc, 'span', { class: 'name' }, r.title, h(doc, 'small', { text: r.detail })))))
+    : h(doc, 'p', { class: 'calm', text: 'Nothing went wrong tonight.' }))
+}
+
+function handoffSection(doc, crew) {
+  const rows = handoffRows(crew)
+  const counts = handoffCounts(crew)
+  return section(doc, 'handoffs', 'How the agents handed off work',
+    counts.length ? h(doc, 'div', { class: 'typeCounts' }, counts.map(c => h(doc, 'span', { class: 'chip', text: c.type + ' ' + c.count }))) : null,
+    rows.length ? h(doc, 'ul', { class: 'loopList' }, rows.map(r => h(doc, 'li', { class: 'loop' },
+      h(doc, 'span', { class: 'name' }, r.route, h(doc, 'small', { text: r.type + (r.detail ? ' · ' + r.detail : '') })),
+      tag(doc, r.status, r.tone))))
+      : h(doc, 'p', { class: 'calm', text: 'No agent handed work to another tonight.' }))
+}
+
+function proofSection(doc, crew) {
+  return section(doc, 'proof', 'Proof it ran unattended', ...proofRows(crew).map(([label, value]) => fact(doc, label, value)))
+}
+
+function actionRow(doc, crew) {
+  return h(doc, 'div', { class: 'morningActions' },
+    crew.digest ? h(doc, 'button', { class: 'button', 'data-do': 'copydigest', text: 'Copy digest' }) : null,
+    crew.report ? h(doc, 'button', { class: 'button', 'data-do': 'crewreport', text: 'Download morning-report.md' }) : null)
+}
+
+function fullReport(doc, crew) {
+  return h(doc, 'details', { class: 'panel fullReport' },
+    h(doc, 'summary', { text: 'Full morning report' }),
+    crew.report ? renderMarkdown(doc, crew.report) : h(doc, 'p', { text: 'The supervisor writes the report after its first cycle.' }))
+}
+
+export function renderMorningPage(doc, { crews, id = null, queue = [], now = Date.now() }) {
+  const crew = pickCrew(crews, id, now)
+  if (!crew) return h(doc, 'div', { class: 'morningPage' }, h(doc, 'section', { class: 'panel detail' }, h(doc, 'h2', { text: 'No night shift yet' }),
+    h(doc, 'p', { text: 'Start one with: node src/night-shift.mjs RUN_NAME --hours 6' })))
+  return h(doc, 'div', { class: 'morningPage', 'data-crew': crew.id },
+    morningHeader(doc, crew, now),
+    kpiTiles(doc, crew),
+    renderQueue(doc, queue, { runId: crew.id, title: 'Ready for your approval', pendingOnly: true, empty: 'No drafts are waiting for approval.' }),
+    problemsSection(doc, crew, queue),
+    handoffSection(doc, crew),
+    proofSection(doc, crew),
+    actionRow(doc, crew),
+    fullReport(doc, crew))
+}
+
+// Keeps "Running · 1:48:00 left" honest between server updates.
+export function tickMorning(root, crew, now) {
+  const node = crew && root.querySelector('#morningStatus')
+  if (!node) return
+  const status = morningStatus(crew, now)
+  node.className = 'tag ' + status.tone
+  const label = node.querySelector('b')
+  if (label) label.textContent = status.label
 }
 
 // Once a second: advance the clock and pulse without rebuilding the page.

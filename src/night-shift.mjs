@@ -37,19 +37,26 @@ const MAX_TASK_ATTEMPTS = 3
 export function parseArgs(argv) {
   const name = argv[0]
   if (!name || !/^[\w-]{1,80}$/.test(name)) {
-    throw new Error('Usage: node src/night-shift.mjs RUN_NAME [--hours 6] [--tick-ms 300000] [--heartbeat-ms 60000] [--no-patrol]')
+    throw new Error('Usage: node src/night-shift.mjs RUN_NAME [--hours 6] [--tick-ms 300000] [--heartbeat-ms 60000] [--pace-ms 0] [--no-patrol]')
   }
-  const opts = { name, hours: 6, tickMs: 300000, heartbeatMs: 60000, patrol: true, project: process.env.SONAR_PROJECT_KEY || 'Nishannt-X_TNM.ai' }
+  const opts = { name, hours: 6, tickMs: 300000, heartbeatMs: 60000, paceMs: 0, patrol: true, project: process.env.SONAR_PROJECT_KEY || 'Nishannt-X_TNM.ai' }
   for (let i = 1; i < argv.length; i++) {
     const flag = argv[i]
     if (flag === '--hours') opts.hours = Number(argv[++i])
     else if (flag === '--tick-ms') opts.tickMs = Number(argv[++i])
     else if (flag === '--heartbeat-ms') opts.heartbeatMs = Number(argv[++i])
+    else if (flag === '--pace-ms') opts.paceMs = Number(argv[++i])
     else if (flag === '--no-patrol') opts.patrol = false
     else throw new Error('Unknown flag ' + flag)
   }
-  if (!(opts.hours > 0 && opts.tickMs >= 1000 && opts.heartbeatMs >= 1000)) throw new Error('Invalid timing flags')
+  if (!(opts.hours > 0 && opts.tickMs >= 1000 && opts.heartbeatMs >= 1000 && Number.isFinite(opts.paceMs) && opts.paceMs >= 0)) throw new Error('Invalid timing flags')
   return opts
+}
+
+// Milliseconds left before the next routine model job may start; 0 when pacing is off or due.
+export function paceWaitMs(paceMs, lastAt, now) {
+  if (!(paceMs > 0) || typeof lastAt !== 'number') return 0
+  return Math.max(0, paceMs - (now - lastAt))
 }
 
 // Alternate the model-heavy lanes to spread Tirion usage across the night; the other lane takes over when one has no work.
@@ -467,6 +474,7 @@ export async function runShift(argv, overrides = {}) {
   const metaFile = join(dir, 'shift.json')
   const logFile = join(dir, 'night-shift.jsonl')
   const config = { mode: 'crew', project: opts.project, hours: opts.hours, tickMs: opts.tickMs, patrol: opts.patrol }
+  if (opts.paceMs > 0) config.paceMs = opts.paceMs
   const prior = existsSync(metaFile) ? JSON.parse(readFileSync(metaFile, 'utf8')) : null
   if (prior && JSON.stringify(prior.config) !== JSON.stringify(config)) throw new Error('Run settings changed; use a fresh run name')
   if (prior?.ended) {
@@ -613,12 +621,22 @@ export async function runShift(argv, overrides = {}) {
       sonar: async () => (await handoffs.withDerive('sonar', runSonar))?.processed ?? 0,
       mutation: async () => (await handoffs.withDerive('mutation', () => runMutation()))?.processed ?? 0
     }
+    const wait = paceWaitMs(opts.paceMs, state.lastRoutineJobAt, Date.now())
+    if (wait > 0) {
+      log('shift', 'paced', { nextInMin: Math.ceil(wait / 60000) })
+      return
+    }
     for (const name of laneOrder(state.cycle)) {
       let processed = 0
+      const startedAt = Date.now()
       await guarded(name, async () => {
         setLane(name)
         processed = await lanes[name]()
       })
+      if (processed > 0) {
+        state.lastRoutineJobAt = startedAt
+        save(metaFile, state)
+      }
       if (processed > 0 || stopping) break
       log('shift', 'handoff', { from: name, reason: 'no work due' })
     }

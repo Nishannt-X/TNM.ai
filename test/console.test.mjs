@@ -318,7 +318,7 @@ test('state summarizes night-shift crews from bounded, link-free files', async t
   assert.deepEqual(crew.stats.failoverKinds, ['rate_limit'])
   assert.equal(crew.stats.errorCount, 1)
   assert.equal(crew.stats.errors[0].message.length, 160)
-  assert.deepEqual(crew.sonar, { total: 3, pending_approval: 1, held: 1, deferred: 1, resolved_upstream: 0 })
+  assert.deepEqual(crew.sonar, { total: 3, pending_approval: 1, held: 1, deferred: 1, resolved_upstream: 0, merged: 0 })
   assert.deepEqual(crew.patrol, { state: 'auditing', batches: 3, checked: 25200, reason: null })
   assert.deepEqual(crew.lane, { current: 'patrol:audit', since: Date.parse(at(30)) })
   assert.ok(crew.report.startsWith('# Report\n- **ok**\n'))

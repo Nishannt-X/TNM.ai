@@ -1,14 +1,19 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { crewStats, failureLine, laneOrder, parseArgs, renderDigest, renderMorningReport, summarizeQueue } from '../src/night-shift.mjs'
+import { crewStats, failureLine, laneOrder, paceWaitMs, parseArgs, renderDigest, renderMorningReport, summarizeQueue } from '../src/night-shift.mjs'
 import { inspectCrewLog } from '../src/evidence.mjs'
 
 const at = ms => new Date(Date.UTC(2026, 11, 22) + ms).toISOString()
 
 test('parseArgs reads flags and rejects bad input', () => {
   assert.deepEqual(parseArgs(['n1', '--hours', '0.5', '--tick-ms', '2000', '--heartbeat-ms', '1000', '--no-patrol']),
-    { name: 'n1', hours: 0.5, tickMs: 2000, heartbeatMs: 1000, patrol: false, project: process.env.SONAR_PROJECT_KEY || 'Nishannt-X_TNM.ai' })
+    { name: 'n1', hours: 0.5, tickMs: 2000, heartbeatMs: 1000, paceMs: 0, patrol: false, project: process.env.SONAR_PROJECT_KEY || 'Nishannt-X_TNM.ai' })
   assert.equal(parseArgs(['n2']).hours, 6)
+  assert.equal(parseArgs(['n2']).paceMs, 0)
+  assert.equal(parseArgs(['n2', '--pace-ms', '900000']).paceMs, 900000)
+  assert.equal(parseArgs(['n2', '--pace-ms', '0']).paceMs, 0)
+  for (const bad of ['-1', 'abc', 'Infinity', 'NaN']) assert.throws(() => parseArgs(['n2', '--pace-ms', bad]), /Invalid timing flags/)
+  assert.throws(() => parseArgs(['n2', '--pace-ms']), /Invalid timing flags/)
   assert.throws(() => parseArgs([]), /Usage/)
   assert.throws(() => parseArgs(['../x']), /Usage/)
   assert.throws(() => parseArgs(['n', '--bogus']), /Unknown flag/)
@@ -18,6 +23,13 @@ test('parseArgs reads flags and rejects bad input', () => {
 test('laneOrder alternates model-heavy lanes', () => {
   assert.deepEqual(laneOrder(1), ['sonar', 'mutation'])
   assert.deepEqual(laneOrder(2), ['mutation', 'sonar'])
+})
+
+test('paceWaitMs is zero when pacing is off, unset or due', () => {
+  assert.equal(paceWaitMs(0, 1000, 1500), 0)
+  assert.equal(paceWaitMs(600000, undefined, 1500), 0)
+  assert.equal(paceWaitMs(600000, 1000, 1000 + 600000), 0)
+  assert.equal(paceWaitMs(600000, 1000, 1000 + 100000), 500000)
 })
 
 test('summarizeQueue counts statuses', () => {
@@ -195,11 +207,11 @@ async function shiftFixture() {
   const fs = await import('node:fs')
   const { tmpdir } = await import('node:os')
   const { join } = await import('node:path')
-  const { runShift } = await import('../src/night-shift.mjs')
+  const { runShift, parseArgs } = await import('../src/night-shift.mjs')
   const runsDir = fs.mkdtempSync(join(tmpdir(), 'tnm-bus-shift-'))
   const read = (name, file) => JSON.parse(fs.readFileSync(join(runsDir, name, file), 'utf8'))
   const rows = name => fs.readFileSync(join(runsDir, name, 'night-shift.jsonl'), 'utf8').trim().split('\n').map(l => JSON.parse(l))
-  return { fs, join, runShift, runsDir, read, rows }
+  return { fs, join, runShift, parseArgs, runsDir, read, rows }
 }
 
 test('runShift closes the loop: held fix → tests.request → mutation draft → suite.extend → sonar.retry → draft ready', async () => {
@@ -356,6 +368,91 @@ test('runShift interlocks model lanes while main is red, drafts a patrol regress
     assert.match(md, /regression test for `sample\/pricing\.js`/)
     assert.match(md, /suite failed on main aaaaaaa → Sonar Fixer and Mutation Hunter paused → lifted when ccccccc passed/)
     assert.ok(calls.triage + calls.tests >= 2)
+  } finally {
+    fs.rmSync(runsDir, { recursive: true, force: true })
+  }
+})
+
+function pacedDeps(runsDir, calls) {
+  return {
+    runsDir,
+    signals: false,
+    git: async args => args[0] === 'rev-parse' ? 'e'.repeat(40) : '',
+    snapshot: async () => runsDir,
+    runSuite: async () => ({ ok: true, pass: 3, fail: 0 }),
+    runTriageCycle: async () => { calls.triage++; return { processed: 1 } },
+    runTestGapCycle: async ({ prefer = [], preferOnly = false }) => { calls.tests.push({ prefer, preferOnly }); return { processed: 0 } }
+  }
+}
+
+test('runShift paces routine jobs and saves the pacing state', async () => {
+  const { fs, join, runShift, runsDir, read, rows } = await shiftFixture()
+  const calls = { triage: 0, tests: [] }
+  const args = [...shiftArgs('pace', 0.0012), '--no-patrol', '--pace-ms', '3600000']
+  try {
+    const before = Date.now()
+    await runShift(args, pacedDeps(runsDir, calls))
+    const state = read('pace', 'shift.json')
+    assert.equal(calls.triage, 1, 'only the first tick runs a routine job')
+    assert.deepEqual(calls.tests, [])
+    assert.equal(state.config.paceMs, 3600000)
+    assert.ok(state.lastRoutineJobAt >= before && state.lastRoutineJobAt <= Date.now())
+    const paced = rows('pace').filter(r => r.role === 'shift' && r.event === 'paced')
+    assert.ok(paced.length >= 1)
+    assert.deepEqual(paced[0].data, { nextInMin: 60 })
+
+    // Pacing survives a restart: the resumed shift still waits.
+    const stamp = state.lastRoutineJobAt
+    delete state.ended
+    fs.writeFileSync(join(runsDir, 'pace', 'shift.json'), JSON.stringify(state))
+    await runShift(args, pacedDeps(runsDir, calls))
+    assert.equal(calls.triage, 1)
+    assert.equal(read('pace', 'shift.json').lastRoutineJobAt, stamp)
+  } finally {
+    fs.rmSync(runsDir, { recursive: true, force: true })
+  }
+})
+
+test('runShift without pacing keeps the old config and does not record job times', async () => {
+  const { fs, runShift, runsDir, read } = await shiftFixture()
+  const calls = { triage: 0, tests: [] }
+  try {
+    await runShift([...shiftArgs('nopace', 0.0012), '--no-patrol'], pacedDeps(runsDir, calls))
+    assert.ok(calls.triage >= 2, 'every tick runs a routine job')
+    assert.ok(!('paceMs' in read('nopace', 'shift.json').config))
+  } finally {
+    fs.rmSync(runsDir, { recursive: true, force: true })
+  }
+})
+
+test('runShift does not move lastRoutineJobAt when the lanes find no work', async () => {
+  const { fs, runShift, runsDir, read } = await shiftFixture()
+  const calls = { triage: 0, tests: [] }
+  const deps = { ...pacedDeps(runsDir, calls), runTriageCycle: async () => { calls.triage++; return { processed: 0 } } }
+  try {
+    await runShift([...shiftArgs('idle', 0.0012), '--no-patrol', '--pace-ms', '3600000'], deps)
+    assert.ok(calls.triage >= 2, 'idle lanes are never paced')
+    assert.equal(read('idle', 'shift.json').lastRoutineJobAt, undefined)
+  } finally {
+    fs.rmSync(runsDir, { recursive: true, force: true })
+  }
+})
+
+test('runShift never paces bus tasks', async () => {
+  const { fs, join, parseArgs, runShift, runsDir, rows } = await shiftFixture()
+  const calls = { triage: 0, tests: [] }
+  const args = [...shiftArgs('bus-pace', 0.0012), '--no-patrol', '--pace-ms', '3600000']
+  const opts = parseArgs(args)
+  const config = { mode: 'crew', project: opts.project, hours: opts.hours, tickMs: opts.tickMs, patrol: false, paceMs: 3600000 }
+  const stamp = new Date().toISOString()
+  fs.mkdirSync(join(runsDir, 'bus-pace'), { recursive: true })
+  fs.writeFileSync(join(runsDir, 'bus-pace', 'shift.json'), JSON.stringify({ config, started: Date.now(), cycle: 0, mainSha: null, patrol: { state: 'pending', batches: 0 }, boots: 0, lastRoutineJobAt: Date.now() }))
+  fs.writeFileSync(join(runsDir, 'bus-pace', 'bus.json'), JSON.stringify({ version: 1, tasks: [{ id: 't1', type: 'tests.request', key: 'file:src/proof.mjs', from: 'sonar', to: 'mutation', payload: { file: 'src/proof.mjs', reason: 'harden' }, priority: 1, cause: 'seed', status: 'open', attempts: 0, createdAt: stamp, updatedAt: stamp, result: null }] }))
+  try {
+    await runShift(args, pacedDeps(runsDir, calls))
+    assert.deepEqual(calls.tests[0], { prefer: ['src/proof.mjs'], preferOnly: true })
+    assert.equal(calls.triage, 0, 'routine lanes stay paced')
+    assert.ok(rows('bus-pace').some(r => r.role === 'shift' && r.event === 'paced'))
   } finally {
     fs.rmSync(runsDir, { recursive: true, force: true })
   }

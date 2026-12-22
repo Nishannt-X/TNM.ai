@@ -156,6 +156,9 @@ h2{font-size:16px}.button,.primary{padding-inline:12px}.listRow{gap:8px}.listRow
 .crewPicker a{height:auto;padding:6px 12px;border:1px solid var(--line);border-radius:30px;font:12px var(--mono);color:var(--dim)}
 .crewPicker a[aria-current]{color:var(--ink);border-color:var(--accent);background:color-mix(in srgb,var(--accent) 12%,transparent)}
 .crewPicker a:after{display:none}
+.pastRuns{flex-basis:100%}
+.pastRuns summary{cursor:pointer;width:max-content;font:12px var(--mono);color:var(--dim)}
+.pastList{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
 .crewHero .heroText{padding:30px 38px 32px}
 .crewHero h2{margin:10px 0 8px}
 .pulse{display:inline-flex;align-items:center;gap:8px;padding:4px 12px 4px 10px;border-radius:30px;background:#15152c88;border:1px solid #ffffff2b;font-size:12px;letter-spacing:.3px;text-transform:uppercase}
@@ -249,6 +252,52 @@ h2{font-size:16px}.button,.primary{padding-inline:12px}.listRow{gap:8px}.listRow
 .crewHero .stats{display:grid;grid-template-columns:1fr 1fr;gap:14px}
 .clockRow strong{font-size:42px}.crewHero h2{font-size:30px}
 .tiles strong{font-size:17px}
+}
+/* Morning report */
+.morningPage{display:grid;gap:20px;min-width:0}
+.morningHead{padding:28px 30px;background:linear-gradient(135deg,color-mix(in srgb,var(--accent) 13%,var(--panel)),var(--panel) 70%)}
+.morningHead h1{margin:14px 0 6px}
+.morningHead .runName{color:var(--dim);max-width:100%}
+.morningHead .tag i{box-shadow:0 0 9px currentColor}
+.verdict{font-size:18px;line-height:1.5;color:var(--ink);margin:6px 0 18px;letter-spacing:-.25px}
+.whenRow{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 28px}
+.kpis{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:12px}
+.kpi{padding:16px;border-radius:14px;background:var(--panel);border:1px solid var(--line);min-width:0}
+.kpi strong{display:block;font-size:28px;line-height:1.1;letter-spacing:-.9px;font-variant-numeric:tabular-nums}
+.kpi span{display:block;margin-top:6px;font-size:12px;color:var(--dim);line-height:1.35;overflow-wrap:anywhere}
+.kpi small{font-size:11px;margin-top:4px}
+.kpi.green strong,.kpi.green small{color:var(--good)}.kpi.amber strong{color:var(--warn)}.kpi.red strong,.kpi.red small{color:var(--bad)}
+.morningSection .panelHead{min-height:0;padding:20px 24px 4px}
+.morningBody{padding:8px 24px 20px;min-width:0}
+.morningBody>.fact:first-child{border-top:0}
+.calm{margin:6px 0;color:var(--good);font-weight:500}
+.problemList,.loopList{list-style:none;margin:0;padding:0}
+.problem,.loop{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:12px 0 12px 14px;border-top:1px solid var(--line);position:relative}
+.problem:first-child,.loop:first-child{border-top:0}
+.problem:before{content:"";position:absolute;left:0;top:12px;bottom:12px;width:3px;border-radius:3px;background:currentColor}
+.problem .name{color:var(--ink)}
+.problem small{font-size:12.5px;overflow-wrap:anywhere}
+.loop{padding-left:0;align-items:center}
+.loop small{font-size:12px;overflow-wrap:anywhere}
+.typeCounts{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 10px}
+.typeCounts .chip{color:var(--accent);font-family:var(--mono);font-weight:500}
+.morningActions{display:flex;flex-wrap:wrap;gap:12px}
+.morningActions .button{height:42px}
+.fullReport,.earlierRuns{padding:0}
+.fullReport summary,.earlierRuns summary{cursor:pointer;padding:18px 24px;font-weight:550;color:var(--ink);list-style-position:inside}
+.fullReport[open] summary,.earlierRuns[open] summary{border-bottom:1px solid var(--line)}
+.fullReport .md{padding:8px 24px 20px;color:var(--dim);font-size:13.5px;line-height:1.65;overflow-wrap:anywhere}
+.earlierRuns{margin-top:20px}
+.earlierRuns .listRow:first-child:before{display:none}
+.morningPage .queuePanel .panelHead{min-height:0}
+@media(max-width:1080px){.kpis{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:520px){
+.morningHead{padding:20px 18px}.verdict{font-size:16px}.morningHead h1{font-size:25px}
+.whenRow{grid-template-columns:1fr}
+.kpis{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.kpi{padding:13px}.kpi strong{font-size:24px}
+.morningBody{padding:6px 16px 16px}.morningSection .panelHead{padding:18px 16px 4px}
+.problem,.loop{flex-wrap:wrap}.morningActions .button{width:100%;white-space:normal;height:auto;min-height:42px;padding-block:8px;text-align:center}
+.fullReport summary,.earlierRuns summary{padding:16px}.fullReport .md{padding:6px 16px 16px}
 }
 @media(prefers-reduced-motion:reduce){
 *,*:before,*:after{animation:none!important;transition:none!important}

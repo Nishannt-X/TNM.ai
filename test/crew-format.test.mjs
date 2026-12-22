@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   AGENTS, agentCards, agentOf, ago, clock, compact, describeEvent, duration, feed, heroStats, inline, laneAgent, money, num,
-  omegaFacts, parseMarkdown, pickCrew, pulse, queueView, routeRows, routerTotals, sha7, shiftClock, stamp
+  handoffCounts, handoffRows, isStopped, morningKpis, morningProblems, morningStatus, morningVerdict, omegaFacts, proofRows, when, parseMarkdown, pickCrew, pulse, queueView, routeRows, routerTotals, sha7, shiftClock, stamp
 } from '../src/ui/crew-format.js'
 
 const T0 = Date.UTC(2026, 11, 22, 1, 0)
@@ -34,11 +34,11 @@ test('numbers, durations and clocks read naturally', () => {
 })
 
 test('shift clock counts elapsed of the full shift and remaining time', () => {
-  const live = shiftClock(crew(), T0 + 252 * 60000)
+  const live = shiftClock(crew({ lastHeartbeat: iso(251) }), T0 + 252 * 60000)
   assert.equal(live.label, '4h 12m of 6h')
   assert.deepEqual([live.big, live.of, live.left, live.done], ['4h 12m', 'of 6h', '1:48:00 left', false])
   assert.equal(Math.round(live.pct), 70)
-  const late = shiftClock(crew(), T0 + 7 * 3600000)
+  const late = shiftClock(crew({ lastHeartbeat: iso(419) }), T0 + 7 * 3600000)
   assert.deepEqual([late.big, late.left, late.done, late.pct], ['6h', 'Wrapping up', true, 100])
   const ended = shiftClock(crew({ ended: T0 + 3600000 }), T0 + 5 * 3600000)
   assert.deepEqual([ended.big, ended.left, ended.remaining, ended.done], ['1h', 'Shift complete', 0, true])
@@ -54,6 +54,29 @@ test('pulse follows heartbeat recency', () => {
   assert.equal(pulse(crew({ lastHeartbeat: null }), T0 + 90000).tone, 'green')
   assert.equal(pulse(crew({ lastHeartbeat: null, updated: null }), T0).label, 'No signal')
   assert.deepEqual([pulse(crew({ ended: T0 }), T0).tone, pulse(crew({ ended: T0 }), T0).label], ['done', 'Shift complete'])
+})
+
+test('a shift silent for over 30 minutes is stopped, not running', () => {
+  const beat = T0 + 10 * 60000
+  assert.equal(isStopped(crew(), beat + 30 * 60000), false)
+  assert.equal(isStopped(crew(), beat + 30 * 60000 + 1), true)
+  assert.equal(isStopped(crew({ ended: T0 }), T0 + 9 * 3600000), false)
+  assert.equal(isStopped(crew({ lastHeartbeat: null, updated: null }), T0 + 9 * 3600000), false)
+  assert.equal(isStopped(null, T0), false)
+  const stopped = pulse(crew(), T0 + 60 * 60000)
+  assert.deepEqual(stopped, { tone: 'done', label: 'Stopped', detail: 'Stopped early, last heartbeat 50m ago' })
+  assert.deepEqual([pulse(crew(), T0 + 17 * 60000).tone, pulse(crew(), T0 + 17 * 60000).label], ['red', 'No signal'])
+  assert.deepEqual([pulse(crew(), T0 + 40 * 60000).tone, pulse(crew(), T0 + 40 * 60000).label], ['red', 'No signal'])
+  assert.equal(pulse(crew({ ended: T0 }), T0 + 9 * 3600000).label, 'Shift complete')
+})
+
+test('a stopped shift freezes at its last heartbeat with no countdown', () => {
+  const early = shiftClock(crew(), T0 + 60 * 60000)
+  const later = shiftClock(crew(), T0 + 5 * 3600000)
+  assert.deepEqual([early.big, early.left, early.remaining, early.done, early.stopped], ['10m', 'Stopped early', 0, true, true])
+  assert.deepEqual([later.big, later.left, later.elapsed, later.pct], [early.big, 'Stopped early', early.elapsed, early.pct])
+  assert.equal(shiftClock(crew(), T0 + 15 * 60000).stopped, false)
+  assert.equal(shiftClock(crew({ ended: T0 + 3600000 }), T0 + 9 * 3600000).left, 'Shift complete')
 })
 
 test('agent cards show lane status and key metrics', () => {
@@ -112,6 +135,24 @@ test('picking a crew prefers the requested, then running, then newest', () => {
   assert.equal(pickCrew([{ id: 'a', ended: 1 }], null).id, 'a')
   assert.equal(pickCrew([], null), null)
   assert.equal(pickCrew(undefined), null)
+})
+
+test('picking skips stopped shifts and prefers the longest finished plan', () => {
+  const now = T0 + 10 * 3600000
+  const h = hours => T0 + hours * 3600000
+  const stopped = { id: 'stopped', started: h(8), deadline: h(14), ended: null, lastHeartbeat: iso(9 * 60) }
+  const running = { id: 'running', started: h(1), deadline: h(7), ended: null, lastHeartbeat: new Date(now - 60000).toISOString() }
+  const newerRunning = { id: 'newer', started: h(2), deadline: h(8), ended: null, lastHeartbeat: new Date(now - 60000).toISOString() }
+  const short = { id: 'short', started: h(9), deadline: h(9.1), ended: h(9.1) }
+  const long = { id: 'long', started: h(3), deadline: h(9), ended: h(9) }
+  const longNewer = { id: 'long2', started: h(4), deadline: h(10), ended: h(10) }
+  assert.equal(pickCrew([stopped, running, newerRunning], null, now).id, 'newer')
+  assert.equal(pickCrew([stopped, short, long, longNewer], null, now).id, 'long2')
+  assert.equal(pickCrew([stopped, short, long], null, now).id, 'long')
+  assert.equal(pickCrew([stopped, short], null, now).id, 'short')
+  assert.equal(pickCrew([stopped], null, now).id, 'stopped')
+  assert.equal(pickCrew([stopped, running], 'stopped', now).id, 'stopped')
+  assert.equal(pickCrew([stopped, long], null).id, 'long')
 })
 
 const ev = (role, event, data = {}) => describeEvent({ at: iso(0), role, event, data })
@@ -247,4 +288,79 @@ test('queue rows describe test drafts and reviewed Sonar fixes', () => {
   assert.deepEqual([states[0].badge.text, states[0].badge.tone], ['Reviewer not reached', ''])
   const later = queueView({ issue: { rule: 'r', file: 'f' }, status: 'deferred', retryAfter: iso(60), verification: { ok: true } }, T0)
   assert.match(later.status.label, /^Deferred · retry \d\d:\d\d:\d\d$/)
+})
+
+test('morning verdict summarises hours, silence, restarts and drafts in one line', () => {
+  const done = crew({ ended: T0 + 6 * 3600000, stats: { spanMs: 6 * 3600000, maxGapMs: 4 * 60000, resumes: 1 }, sonar: { pending_approval: 5 }, tests: { pending_approval: 3 } })
+  assert.equal(morningVerdict(done), '6.0 h unattended, 0 silent gaps over 6 min, 1 restart, 8 drafts ready')
+  const rough = crew({ stats: { spanMs: 5400000, maxGapMs: 14.5 * 60000, resumes: 3 }, sonar: { pending_approval: 1 }, tests: {} })
+  assert.equal(morningVerdict(rough), '1.5 h unattended, longest silence 14.5 min, 3 restarts, 1 draft ready')
+  const edge = crew({ stats: { spanMs: 3600000, maxGapMs: 6 * 60000, resumes: 0 }, sonar: undefined, tests: undefined })
+  assert.equal(morningVerdict(edge), '1.0 h unattended, 0 silent gaps over 6 min, 0 restarts, 0 drafts ready')
+})
+
+test('morning verdict falls back to the clock when the log span is unknown', () => {
+  const noSpan = crew({ ended: T0 + 2 * 3600000, stats: {}, sonar: {}, tests: {} })
+  assert.equal(morningVerdict(noSpan), '2.0 h unattended, 0 silent gaps over 6 min, 0 restarts, 0 drafts ready')
+  assert.equal(morningVerdict({ id: 'x' }), '0.0 h unattended, 0 silent gaps over 6 min, 0 restarts, 0 drafts ready')
+})
+
+test('morning status, kpis, proof and times', () => {
+  assert.deepEqual(morningStatus(crew({ ended: T0 + 3600000 }), T0), { tone: 'green', label: 'Shift complete', endLabel: 'Ended', endAt: T0 + 3600000 })
+  const running = morningStatus(crew({ lastHeartbeat: iso(251) }), T0 + 252 * 60000)
+  assert.deepEqual([running.tone, running.label, running.endLabel], ['amber', 'Running · 1:48:00 left', 'Due'])
+  assert.equal(morningStatus(crew({ lastHeartbeat: iso(251), deadline: T0 + 252 * 60000 }), T0 + 253 * 60000).label, 'Running · wrapping up')
+  const stopped = morningStatus(crew({ lastHeartbeat: iso(10) }), T0 + 300 * 60000)
+  assert.deepEqual([stopped.tone, stopped.label, stopped.endLabel], ['red', 'Stopped early', 'Last heartbeat'])
+  const kpis = morningKpis(crew({ stats: { handoffs: { published: 4 }, mismatches: 1, resumes: 2, basketsChecked: 2500, tirionCalls: 3 } }))
+  assert.deepEqual(kpis.map(k => k.label), ['Drafts ready', 'Held', 'Handoffs between agents', 'Baskets audited', 'Tirion calls', 'Restarts survived'])
+  assert.deepEqual(kpis.map(k => k.value), ['3', '1', '4', '100.8k', '12', '2'])
+  assert.equal(kpis[3].note, '1 mismatch')
+  assert.deepEqual(proofRows(crew()), [['Observed', '0.2 h'], ['Longest silence', '1.5 min'], ['Heartbeats', '250'], ['Restarts survived', '2'], ['Downtime', '3 min']])
+  assert.equal(when(T0, 'UTC'), '22 Dec, 01:00')
+  assert.equal(when(0), '—')
+})
+
+test('morning problems list held, deferred, failed handoffs, errors and restarts', () => {
+  const queue = [
+    { runId: 'night', key: 'S1', kind: 'sonar', issue: { rule: 'S1', file: 'y.mjs', line: 2, severity: 'MAJOR', message: 'm' }, status: 'held', verification: { ok: false, stage: 'tests' }, review: null },
+    { runId: 'night', key: 'S2', kind: 'sonar', issue: { rule: 'S2', file: 'z.mjs', line: 3, severity: 'MINOR', message: 'm' }, status: 'deferred', verification: { ok: false, stage: 'tests' }, review: null },
+    { runId: 'night', key: 'S3', kind: 'sonar', issue: { rule: 'S3', file: 'w.mjs', line: 4, severity: 'MINOR', message: 'm' }, status: 'pending_approval', verification: { ok: true }, review: null },
+    { runId: 'other', key: 'S4', kind: 'sonar', issue: { rule: 'S4', file: 'v.mjs', line: 5, severity: 'MINOR', message: 'm' }, status: 'held', verification: { ok: false, stage: 'tests' }, review: null }
+  ]
+  const bus = { total: 2, recent: [{ id: 't1', type: 'sonar.retry', status: 'failed', result: { reason: 'no draft' } }, { id: 't2', type: 'x', status: 'done' }] }
+  const problems = morningProblems(crew({ bus, failovers: 0, stats: { resumes: 1, downtimeMs: 180000, errors: [{ at: iso(5), role: 'scout', message: 'boom' }], failovers: 1, failoverKinds: ['rate_limit'] },
+    patrol: { state: 'mismatch', reason: 'price differs' } }), queue)
+  assert.deepEqual(problems.map(p => p.title), ['Held · S1 · y.mjs:2', 'Deferred · S2 · z.mjs:3', 'Handoff failed · sonar.retry', 'Error · scout', 'Shift restarted 1 time', 'Tirion failed over 1 time', 'Patrol mismatch'])
+  assert.equal(problems[0].detail, 'Verification stopped at tests')
+  assert.equal(problems[2].detail, 'no draft')
+  assert.match(problems[3].detail, /boom$/)
+  assert.equal(problems[4].detail, '3m offline · Omega resumed in-flight work')
+  const counted = morningProblems(crew({ stats: {} }), [])
+  assert.deepEqual(counted.map(p => p.title), ['1 item held', '1 item deferred'])
+  assert.deepEqual(morningProblems(crew({ stats: {}, sonar: {}, tests: {} })), [])
+})
+
+test('handoff rows and counts come from the bus summary', () => {
+  const bus = { total: 3, byType: { 'tests.request': 2, regression: 1 }, recent: [
+    { id: 't1', type: 'tests.request', from: 'sonar', to: 'mutation', cause: 'reviewer wanted tests', status: 'done', key: 'k' },
+    { id: 't2', type: 'regression', from: null, to: 'supervisor', status: 'failed', result: { reason: 'nope' }, key: 'k2' },
+    { id: 't3', type: 'suite.extend', from: 'supervisor', to: 'sentinel', status: 'open', payload: { file: 'a.mjs' }, key: 'k3' }
+  ] }
+  const rows = handoffRows(crew({ bus }))
+  assert.deepEqual(rows.map(r => [r.route, r.detail, r.status, r.tone]), [
+    ['Sonar Fixer → Mutation Hunter', 'reviewer wanted tests', 'done', 'green'],
+    ['supervisor → supervisor', 'nope', 'failed', 'red'],
+    ['supervisor → Sentinel', 'a.mjs', 'open', 'amber']
+  ])
+  assert.deepEqual(handoffCounts(crew({ bus })), [{ type: 'tests.request', count: 2 }, { type: 'regression', count: 1 }])
+  assert.deepEqual(handoffCounts(crew({ stats: { handoffs: { byType: { interlock: 1 } } } })), [{ type: 'interlock', count: 1 }])
+  assert.deepEqual([handoffRows(crew()), handoffCounts(crew())], [[], []])
+})
+
+test('queueView labels issues merged into a combined draft', async () => {
+  const { queueView } = await import('../src/ui/crew-format.js')
+  const view = queueView({ kind: 'sonar', status: 'merged', issue: { rule: 'javascript:S8786', file: 'src/a.mjs', line: 3, message: 'm' }, verification: {} }, Date.now())
+  assert.equal(view.status.label, 'Fixed in a combined draft')
+  assert.equal(view.status.tone, 'green')
 })

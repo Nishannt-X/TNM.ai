@@ -1,6 +1,6 @@
 import { renderToolStatus } from './tool-status.js'
 import { landscape } from './sky.js'
-import { renderCrewPage, renderQueue, tickCrew, h } from './crew-view.js'
+import { renderCrewPage, renderMorningPage, tickCrew, tickMorning, h } from './crew-view.js'
 import { pickCrew, queueView } from './crew-format.js'
 const $ = s => document.querySelector(s)
 const main = $('#main'), dialog = $('dialog')
@@ -25,7 +25,7 @@ const paths = {
   external:'M6 18 18 6M7 6h11v11'
 }
 const icon = (k,size=17) => '<svg aria-hidden="true" width="'+size+'" height="'+size+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="'+paths[k]+'"/></svg>'
-const labels = {crew:'Night Shift',overview:'Overview',runs:'Runs',contracts:'Sleep contracts',reports:'Reports',branch:'Tools'}
+const labels = {crew:'Night Shift',overview:'Overview',runs:'Runs',contracts:'Sleep contracts',reports:'Morning report',branch:'Tools'}
 const modes = {demo:'Scripted demo',live:'Live repair',patrol:'Night patrol',night:'Sonar watch',triage:'Sonar triage'}
 const num = v => Number(v).toLocaleString('en-US')
 const shortId = id => id.startsWith('web-') ? id.slice(0,12) : id
@@ -151,9 +151,21 @@ function queueCard() {
   if(!(db.queue??[]).length)return ''
   return '<section class="panel contract"><div class="panelHead"><h2>'+icon('reports',19)+'Review queue</h2>'+tag(pending.length+' pending',pending.length?'amber':'green')+'</div><p>'+num(db.queue.length)+' verified draft(s) from the night crew, staged locally for approval.</p>'+link('reports','Open morning queue '+icon('arrow',15),'text')+'</section>'
 }
-function runList(reports) {
-  return header(reports?'Reports':'Runs',launch())+(reports&&db.queue?.length?'<div id="queueMount"></div>':'')+'<section class="panel list">'+
-    db.runs.map(r=>link((reports?'reports/':'runs/')+r.id,'<span class="eventIcon violet">'+icon(reports?'reports':'runs')+'</span><span class="name">'+modes[r.mode]+'<small>'+esc(shortId(r.id))+'</small></span><time>'+date(r.started)+' · '+stamp(r.started)+'</time>'+stateTag(r)+icon('right'),'listRow')).join('')+'</section>'
+const runRows = reports => db.runs.map(r=>link((reports?'reports/':'runs/')+r.id,'<span class="eventIcon violet">'+icon(reports?'reports':'runs')+'</span><span class="name">'+modes[r.mode]+'<small>'+esc(shortId(r.id))+'</small></span><time>'+date(r.started)+' · '+stamp(r.started)+'</time>'+stateTag(r)+icon('right'),'listRow')).join('')
+function runList() {
+  return header('Runs',launch())+'<section class="panel list">'+runRows(false)+'</section>'
+}
+// Morning report page: the new DOM-built view first, the old single-run list folded away below it.
+function morningPage() {
+  const view=renderMorningPage(document,{crews:db.crews??[],id:null,queue:db.queue??[],now:Date.now()})
+  if(db.runs.length){
+    const old=h(document,'details',{class:'panel earlierRuns'},h(document,'summary',{text:'Earlier single-run reports ('+db.runs.length+')'}))
+    const rows=h(document,'div',{class:'list'})
+    rows.innerHTML=runRows(true)
+    old.append(rows)
+    view.append(old)
+  }
+  main.replaceChildren(view)
 }
 function review(r) {
   const released=last(r,'release')?.event==='review' && r.patch
@@ -178,7 +190,7 @@ function report(r) {
   const progress=r.mode==='patrol'?'<h3>Patrol coverage</h3><div class="ticks" aria-hidden="true">'+
     Array.from({length:73},(_,i)=>'<i class="'+(i<batches.length?'filled':'')+'"></i>').join('')+
     '</div><small>'+batches.length+' of 73 batches · '+num(batches.at(-1)?.data.total??0)+' baskets</small>':''
-  return header(link('reports','Reports')+' / Handover',r.report?btn('report','Download '+icon('download'),'button'):'')+
+  return header(link('reports','Morning report')+' / Handover',r.report?btn('report','Download '+icon('download'),'button'):'')+
     '<div class="columns"><section class="panel detail"><h2>'+modes[r.mode]+'</h2><p>'+date(r.started)+' · '+esc(shortId(r.id))+'</p>'+
     '<div class="summary">'+icon('moon',23)+'<span>'+esc(summary)+'</span></div>'+progress+'<h3>Evidence</h3>'+
     row('Started',stamp(r.started))+row('Last event',latest?stamp(latest.at):'Pending')+
@@ -214,11 +226,11 @@ function render() {
     view.querySelector('.scene')?.append(art)
     return
   }
+  if(page==='reports' && !id){morningPage();return}
   if(page==='contracts')main.innerHTML=contracts()
   else if(!run)main.innerHTML=header(labels[page],launch())+'<section class="panel detail"><h2>'+(id?'Run unavailable':'Start your first shift')+'</h2><p>Launch a scripted demo to see Omega reject a faulty patch and verify its replacement.</p>'+link('runs','View all runs','button')+'</section>'
   else if(page!=='overview' && !id){
-    main.innerHTML=runList(page==='reports')
-    $('#queueMount')?.replaceWith(renderQueue(document,db.queue))
+    main.innerHTML=runList()
   }
   else if(page==='reports')main.innerHTML=report(run)
   else {
@@ -340,7 +352,8 @@ async function sync(){
 }
 window.onhashchange=()=>{filter=location.hash.startsWith('#runs/')?'allEvents':'all';dialog.close();render();window.scrollTo(0,0)}
 setInterval(()=>{
-  if(page==='crew')tickCrew(main,pickCrew(db.crews,location.hash.split('/')[1]),Date.now())
+  if(page==='crew')tickCrew(main,pickCrew(db.crews,location.hash.split('/')[1],Date.now()),Date.now())
+  else if(page==='reports' && !location.hash.split('/')[1])tickMorning(main,pickCrew(db.crews,null,Date.now()),Date.now())
   else if($('#timer') && status(run)==='Running')$('#timer').textContent=elapsed(Date.now()-run.started)
 },1000)
 setInterval(sync,3000)

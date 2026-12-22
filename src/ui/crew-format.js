@@ -1,6 +1,7 @@
 // Pure formatting for the Night Shift view. No DOM access: everything here is unit-tested in node.
 export const PATROL_BATCHES = 73
 const MINUTE = 60000
+const STOPPED_AFTER = 30 * MINUTE
 
 export const AGENTS = [
   { id: 'scout', name: 'Scout', tone: 'violet', role: 'Watches origin/main and snapshots every new commit' },
@@ -61,12 +62,23 @@ export function stamp(at, timeZone = undefined) {
   return Number.isFinite(time) ? new Date(time).toLocaleTimeString('en-GB', { timeZone, hour: '2-digit', minute: '2-digit', second: '2-digit' }) : ''
 }
 
+const lastBeat = crew => Date.parse(crew.lastHeartbeat ?? '') || crew.updated || 0
+
+// A shift that never ended and has been silent for over 30 minutes was stopped early (crash, closed laptop, killed).
+export function isStopped(crew, now) {
+  if (!crew || crew.ended) return false
+  const last = lastBeat(crew)
+  return last > 0 && now - last > STOPPED_AFTER
+}
+
 export function shiftClock(crew, now) {
   const started = n0(crew.started)
   const total = crew.deadline > started ? crew.deadline - started : 0
-  const end = crew.ended ?? now
+  const stopped = isStopped(crew, now)
+  // A stopped shift freezes at its last heartbeat instead of ticking on.
+  const end = crew.ended ?? (stopped ? lastBeat(crew) : now)
   const elapsed = Math.max(0, Math.min(end - started, total || Infinity))
-  const remaining = crew.ended || !total ? 0 : Math.max(0, crew.deadline - now)
+  const remaining = crew.ended || stopped || !total ? 0 : Math.max(0, crew.deadline - now)
   return {
     elapsed,
     total,
@@ -75,17 +87,19 @@ export function shiftClock(crew, now) {
     label: duration(elapsed) + (total ? ' of ' + duration(total) : ''),
     big: duration(elapsed),
     of: total ? 'of ' + duration(total) : '',
-    left: crew.ended ? 'Shift complete' : total && !remaining ? 'Wrapping up' : clock(remaining) + ' left',
-    done: Boolean(crew.ended) || (total > 0 && remaining === 0)
+    left: crew.ended ? 'Shift complete' : stopped ? 'Stopped early' : total && !remaining ? 'Wrapping up' : clock(remaining) + ' left',
+    stopped,
+    done: Boolean(crew.ended) || stopped || (total > 0 && remaining === 0)
   }
 }
 
 // Heartbeats land every minute: green under 2 min, amber under 7, otherwise the crew has gone quiet.
 export function pulse(crew, now) {
   if (crew.ended) return { tone: 'done', label: 'Shift complete', detail: 'Ended ' + stamp(new Date(crew.ended).toISOString()) }
-  const last = Date.parse(crew.lastHeartbeat ?? '') || crew.updated || 0
+  const last = lastBeat(crew)
   if (!last) return { tone: 'red', label: 'No signal', detail: 'No heartbeat recorded yet' }
   const age = Math.max(0, now - last)
+  if (isStopped(crew, now)) return { tone: 'done', label: 'Stopped', detail: 'Stopped early, last heartbeat ' + ago(age) }
   const detail = 'Heartbeat ' + ago(age)
   if (age < 2 * MINUTE) return { tone: 'green', label: 'Live', detail }
   if (age < 7 * MINUTE) return { tone: 'amber', label: 'Quiet', detail }
@@ -372,7 +386,8 @@ export function queueView(item, now = Date.now()) {
         pending_approval: { label: 'Ready', tone: 'amber' },
         held: { label: 'Held', tone: 'red' },
         deferred: { label: item.retryAfter && Date.parse(item.retryAfter) > now ? 'Deferred · retry ' + stamp(item.retryAfter) : 'Deferred', tone: 'amber' },
-        resolved_upstream: { label: 'Resolved upstream', tone: 'green' }
+        resolved_upstream: { label: 'Resolved upstream', tone: 'green' },
+        merged: { label: 'Fixed in a combined draft', tone: 'green' }
       }[item.status] ?? { label: 'Held', tone: 'red' }
   if (item.kind === 'tests') {
     const score = v.total ? Math.round((v.killed / v.total) * 100) : 0
@@ -397,8 +412,17 @@ export function queueView(item, now = Date.now()) {
   }
 }
 
-export function pickCrew(crews, id) {
-  return (crews ?? []).find(c => c.id === id) ?? (crews ?? []).find(c => !c.ended) ?? crews?.[0] ?? null
+const newer = (a, b) => n0(b.started) > n0(a.started)
+const planned = c => (c.deadline > n0(c.started) ? c.deadline - n0(c.started) : 0)
+const longer = (a, b) => planned(b) > planned(a) || (planned(b) === planned(a) && newer(a, b))
+const best = (list, better) => list.reduce((top, c) => (top && !better(top, c) ? top : c), null)
+
+// Explicit id, then the newest running shift, then the newest ended shift with the longest plan, else the first.
+export function pickCrew(crews, id, now = Date.now()) {
+  const all = crews ?? []
+  return all.find(c => c.id === id) ??
+    best(all.filter(c => !c.ended && !isStopped(c, now)), newer) ??
+    best(all.filter(c => c.ended), longer) ?? all[0] ?? null
 }
 
 export function heroStats(crew, queue) {
@@ -409,5 +433,113 @@ export function heroStats(crew, queue) {
     ['Drafts ready', num(ready)],
     ['Tirion calls', num(routerTotals(crew).calls)],
     ['Baskets audited', compact(crew.patrol?.checked || crew.stats?.basketsChecked)]
+  ]
+}
+
+// ---------- Morning report (pure) ----------
+
+const SILENCE_LIMIT = 6 * MINUTE
+const lanesReady = c => n0(c?.pending_approval)
+
+export const when = (ms, timeZone = undefined) => Number.isFinite(ms) && ms > 0
+  ? new Date(ms).toLocaleString('en-GB', { timeZone, day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+  : '—'
+
+const minutesText = ms => (n0(ms) / MINUTE).toFixed(1).replace(/\.0$/, '') + ' min'
+
+function observedMs(crew) {
+  const span = n0(crew.stats?.spanMs)
+  if (span > 0) return span
+  return Math.max(0, n0(crew.ended ?? lastBeat(crew)) - n0(crew.started))
+}
+
+export const draftsReady = crew => lanesReady(crew.sonar) + lanesReady(crew.tests)
+const draftsHeld = crew => n0(crew.sonar?.held) + n0(crew.tests?.held)
+const handoffCount = crew => n0(crew.stats?.handoffs?.published) || n0(crew.bus?.total)
+
+// One line a person can read before coffee: "6.0 h unattended, 0 silent gaps over 6 min, 1 restart, 8 drafts ready".
+export function morningVerdict(crew) {
+  const stats = crew?.stats ?? {}
+  const gap = n0(stats.maxGapMs)
+  return [
+    (observedMs(crew) / 3600000).toFixed(1) + ' h unattended',
+    gap > SILENCE_LIMIT ? 'longest silence ' + minutesText(gap) : '0 silent gaps over 6 min',
+    plural(n0(stats.resumes), 'restart'),
+    plural(draftsReady(crew), 'draft') + ' ready'
+  ].join(', ')
+}
+
+export function morningStatus(crew, now) {
+  const time = shiftClock(crew, now)
+  if (crew.ended) return { tone: 'green', label: 'Shift complete', endLabel: 'Ended', endAt: crew.ended }
+  if (time.stopped) return { tone: 'red', label: 'Stopped early', endLabel: 'Last heartbeat', endAt: lastBeat(crew) }
+  return { tone: 'amber', label: 'Running · ' + (time.remaining ? clock(time.remaining) + ' left' : 'wrapping up'), endLabel: 'Due', endAt: crew.deadline }
+}
+
+export function morningKpis(crew) {
+  const stats = crew.stats ?? {}
+  const mismatches = n0(stats.mismatches)
+  return [
+    { label: 'Drafts ready', value: num(draftsReady(crew)), tone: draftsReady(crew) ? 'amber' : '' },
+    { label: 'Held', value: num(draftsHeld(crew)), tone: draftsHeld(crew) ? 'red' : '' },
+    { label: 'Handoffs between agents', value: num(handoffCount(crew)), tone: '' },
+    { label: 'Baskets audited', value: compact(crew.patrol?.checked || stats.basketsChecked), note: plural(mismatches, 'mismatch', 'mismatches'), tone: mismatches ? 'red' : 'green' },
+    { label: 'Tirion calls', value: num(routerTotals(crew).calls), tone: '' },
+    { label: 'Restarts survived', value: num(stats.resumes), tone: '' }
+  ]
+}
+
+const itemReason = view => view.notes.length ? view.notes.join(' · ') : view.badge.text
+
+// Everything a person should look at first: held and deferred items, failed handoffs, errors, restarts.
+export function morningProblems(crew, queue = []) {
+  const stats = crew.stats ?? {}
+  const out = []
+  const mine = (queue ?? []).filter(item => item.runId === crew.id && ['held', 'deferred'].includes(item.status) && !item.decision)
+  for (const item of mine) {
+    const view = queueView(item)
+    out.push({ tone: view.status.tone, title: view.status.label.split(' · ')[0] + ' · ' + view.title, detail: itemReason(view) })
+  }
+  if (!mine.length) {
+    const held = draftsHeld(crew)
+    const deferred = n0(crew.sonar?.deferred) + n0(crew.tests?.deferred)
+    if (held) out.push({ tone: 'red', title: plural(held, 'item') + ' held', detail: 'Open the run files for the reason.' })
+    if (deferred) out.push({ tone: 'amber', title: plural(deferred, 'item') + ' deferred', detail: 'Tirion was unavailable. They retry on the next shift.' })
+  }
+  for (const task of crew.bus?.recent ?? []) {
+    if (task.status === 'failed') out.push({ tone: 'red', title: 'Handoff failed · ' + task.type, detail: task.result?.reason ?? 'No reason recorded' })
+  }
+  for (const error of stats.errors ?? []) out.push({ tone: 'red', title: 'Error · ' + (error.role ?? 'shift'), detail: (error.at ? stamp(error.at) + ' ' : '') + (error.message ?? '') })
+  if (n0(stats.resumes)) out.push({ tone: 'amber', title: 'Shift restarted ' + plural(n0(stats.resumes), 'time'), detail: duration(stats.downtimeMs) + ' offline · Omega resumed in-flight work' })
+  if (n0(stats.failovers)) out.push({ tone: 'amber', title: 'Tirion failed over ' + plural(n0(stats.failovers), 'time'), detail: (stats.failoverKinds ?? []).join(', ') || 'Route parked' })
+  if (['mismatch', 'rejected'].includes(crew.patrol?.state)) out.push({ tone: 'red', title: 'Patrol ' + crew.patrol.state, detail: crew.patrol.reason ?? 'The pricing refactor was held' })
+  return out
+}
+
+// One line per handoff: who passed what to whom, and how it ended.
+export function handoffRows(crew) {
+  return (crew.bus?.recent ?? []).map(task => ({
+    id: task.id,
+    route: handoffName(task.from ?? 'supervisor') + ' → ' + handoffName(task.to ?? 'supervisor'),
+    type: task.type,
+    detail: task.cause || task.result?.reason || task.payload?.file || task.key || '',
+    status: task.status,
+    tone: { done: 'green', failed: 'red', claimed: 'amber', open: 'amber' }[task.status] ?? ''
+  }))
+}
+
+export function handoffCounts(crew) {
+  const byType = Object.keys(crew.bus?.byType ?? {}).length ? crew.bus.byType : crew.stats?.handoffs?.byType ?? {}
+  return Object.entries(byType).map(([type, count]) => ({ type, count: n0(count) }))
+}
+
+export function proofRows(crew) {
+  const stats = crew.stats ?? {}
+  return [
+    ['Observed', (observedMs(crew) / 3600000).toFixed(1) + ' h'],
+    ['Longest silence', minutesText(stats.maxGapMs)],
+    ['Heartbeats', num(stats.heartbeats)],
+    ['Restarts survived', num(stats.resumes)],
+    ['Downtime', minutesText(stats.downtimeMs)]
   ]
 }

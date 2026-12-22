@@ -15,7 +15,7 @@ const modes = ['demo', 'live', 'patrol']
 const runModes = [...modes, 'night', 'triage']
 const hours = [1, 6, 12]
 const statuses = ['approved', 'rejected']
-const queueStatuses = ['pending_approval', 'held', 'deferred', 'resolved_upstream']
+const queueStatuses = ['pending_approval', 'held', 'deferred', 'resolved_upstream', 'merged']
 const safeKey = value => typeof value === 'string' && /^[A-Za-z0-9_-]{1,80}$/.test(value)
 // Mutation Hunter keys are `tests:<repo-relative file>:<12 hex of the source sha256>` (see testgap.mjs).
 export function testKey(value) {
@@ -197,6 +197,25 @@ function tally(value) {
   return out
 }
 
+const busTask = task => ({
+  id: clip(task.id, 20), type: clip(task.type, 40), key: clip(task.key, 120), from: clip(task.from, 40), to: clip(task.to, 40),
+  cause: clip(task.cause, 200), status: clip(task.status, 12), attempts: number(task.attempts),
+  payload: { file: clip(task.payload?.file, 200), testFile: clip(task.payload?.testFile, 200) },
+  result: { reason: clip(task.result?.reason, 200) }
+})
+
+const typeCounts = value => Object.fromEntries(Object.entries(object(value) ? value : {}).filter(([, n]) => Number.isFinite(n)).slice(0, 12).map(([type, n]) => [type.slice(0, 40), n]))
+
+// Agent-to-agent handoffs: counts plus the newest dozen tasks, with every field bounded.
+function busSummary(value) {
+  const bus = object(value) ? value : {}
+  return {
+    ...Object.fromEntries(['total', 'open', 'claimed', 'done', 'failed'].map(key => [key, number(bus[key])])),
+    byType: typeCounts(bus.byType),
+    recent: (Array.isArray(bus.recent) ? bus.recent : []).filter(object).slice(-12).map(busTask)
+  }
+}
+
 function crewSnapshot(root, id) {
   const dir = join(root, id)
   const crew = parse(read(join(dir, 'crew.json'), 256 * 1024))
@@ -228,6 +247,10 @@ function crewSnapshot(root, id) {
       ...Object.fromEntries(['spanMs', 'maxGapMs', 'heartbeats', 'resumes', 'downtimeMs', 'tirionCalls', 'inputTokens', 'outputTokens',
         'costUsd', 'failovers', 'patrolBatches', 'basketsChecked', 'mismatches', 'omegaCheckpoints', 'omegaResumes'].map(key => [key, number(stats[key])])),
       failoverKinds: words(stats.failoverKinds),
+      handoffs: {
+        ...Object.fromEntries(['published', 'completed', 'failed', 'reclaimed', 'interlocks'].map(key => [key, number(stats.handoffs?.[key])])),
+        byType: typeCounts(stats.handoffs?.byType)
+      },
       errorCount: errors.length,
       errors: errors.slice(-5).map(e => ({ at: instant(e.at), role: clip(e.role, 40), message: clip(e.message, 160) }))
     },
@@ -242,6 +265,7 @@ function crewSnapshot(root, id) {
     },
     sonar: tally(crew.sonar),
     tests: tally(crew.tests),
+    bus: busSummary(crew.bus),
     ...crewTail(tail?.text),
     report: report ? report.text + (report.truncated ? '\n\n_Report truncated. Read the full file locally._\n' : '') : null,
     digest: digest?.text ?? null
@@ -395,7 +419,7 @@ export function createConsole(cwd = project, start = launch, {
   }
 
   function sonarItem(runId, item) {
-    if (!safeKey(item?.key) || !item.issue || typeof item.issue.rule !== 'string') return null
+    if (!safeKey(item?.key) || !item.issue || typeof item.issue.rule !== 'string' || item.status === 'merged') return null
     const review = object(item.review) && typeof item.review.verdict === 'string'
       ? { verdict: item.review.verdict.slice(0, 40), risk: clip(item.review.risk, 20), notes: String(item.review.notes ?? '').slice(0, 300) } : null
     const base = common(runId, item)

@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { h, renderCrewPage, renderMarkdown, renderQueue, robot, tickCrew } from '../src/ui/crew-view.js'
+import { h, renderCrewPage, renderMarkdown, renderMorningPage, renderQueue, robot, tickCrew, tickMorning } from '../src/ui/crew-view.js'
 
 // Minimal DOM: enough to prove the view only uses createElement/textContent and never parses HTML.
 class FakeNode {
@@ -145,8 +145,18 @@ test('crew page handles picker, empty and ended shifts', () => {
   const ended = crew({ id: 'old', name: 'old', ended: T0 + 3600000, timeline: [], report: null, digest: null, router: { routes: [], usage: {} },
     stats: { omegaResumes: 0, resumes: 0, failovers: 0 }, lane: { current: 'idle' } })
   const page = renderCrewPage(doc, { crews: [crew(), ended], id: 'old', now: T0 })
-  const links = page.querySelectorAll('.crewPicker a')
-  assert.deepEqual(links.map(a => [a.attributes.href, a.attributes['aria-current'] ?? null]), [['#crew/night', null], ['#crew/old', 'page']])
+  const picker = page.querySelector('.crewPicker')
+  const direct = picker.childNodes.filter(n => n.tagName === 'a')
+  assert.deepEqual(direct.map(a => [a.attributes.href, a.attributes['aria-current']]), [['#crew/old', 'page']])
+  const past = picker.querySelector('.pastRuns')
+  assert.equal(past.tagName, 'details')
+  assert.equal('open' in past.attributes, false)
+  assert.equal(past.querySelector('summary').textContent, 'Past runs (1)')
+  assert.deepEqual(past.querySelectorAll('a').map(a => a.attributes.href), ['#crew/night'])
+  const third = renderCrewPage(doc, { crews: [crew(), ended, crew({ id: 'mid', name: 'mid' })], id: 'mid', now: T0 })
+  assert.equal(third.querySelector('.pastRuns summary').textContent, 'Past runs (2)')
+  assert.deepEqual(third.querySelectorAll('.crewPicker a').map(a => a.attributes.href).sort(), ['#crew/mid', '#crew/night', '#crew/old'])
+  assert.equal([...third.walk()].some(n => n.tagName === 'details' && n.className !== 'pastRuns'), false)
   assert.equal(page.querySelector('#crewPulse').className, 'pulse done')
   assert.equal(page.querySelector('#crewLeft').textContent, 'Shift complete')
   assert.match(page.querySelector('.board').textContent, /Shift ended/)
@@ -160,6 +170,29 @@ test('crew page handles picker, empty and ended shifts', () => {
   assert.match(page.querySelector('.queuePanel').textContent, /No drafts yet/)
   const between = renderCrewPage(doc, { crews: [crew({ lane: { current: 'idle' } })], now: T0 })
   assert.match(between.querySelector('.board').textContent, /Between lanes/)
+})
+
+test('a stopped past run shows a frozen clock and no countdown, even while ticking', () => {
+  const stopped = crew()
+  const page = renderCrewPage(doc, { crews: [stopped], now: T0 + 300 * 60000 })
+  assert.equal(page.querySelector('#crewPulse').className, 'pulse done')
+  assert.equal(page.querySelector('#crewPulse b').textContent, 'Stopped')
+  assert.match(page.querySelector('#crewPulse').attributes.title, /^Stopped early, last heartbeat 49m ago$/)
+  assert.equal(page.querySelector('#crewElapsed').textContent, '4h 11m')
+  assert.equal(page.querySelector('#crewLeft').textContent, 'Stopped early')
+  tickCrew(page, stopped, T0 + 400 * 60000)
+  assert.equal(page.querySelector('#crewElapsed').textContent, '4h 11m')
+  assert.equal(page.querySelector('#crewLeft').textContent, 'Stopped early')
+  assert.equal(page.querySelector('#crewPulse').className, 'pulse done')
+  assert.equal(page.querySelector('#crewBar').attributes.style, '--p:69.72%')
+})
+
+test('a live page that goes silent switches to stopped on the next tick', () => {
+  const live = crew()
+  const page = renderCrewPage(doc, { crews: [live], now: T0 + 252 * 60000 })
+  tickCrew(page, live, T0 + 252 * 60000 + 31 * 60000)
+  assert.equal(page.querySelector('#crewLeft').textContent, 'Stopped early')
+  assert.equal(page.querySelector('#crewElapsed').textContent, '4h 11m')
 })
 
 test('queue renders all runs with global indexes and pending counts', () => {
@@ -188,4 +221,105 @@ test('tick advances the clock and pulse in place', () => {
   const bare = h(doc, 'div')
   tickCrew(bare, live, T0)
   assert.equal(bare.childNodes.length, 0)
+})
+
+const calm = (extra = {}) => crew({
+  ended: T0 + 6 * 3600000, lastHeartbeat: iso(359), patrol: { state: 'passed', batches: 73, checked: 613200, reason: null },
+  stats: { resumes: 0, spanMs: 6 * 3600000, maxGapMs: 60000, heartbeats: 360, downtimeMs: 0, tirionCalls: 9, mismatches: 0, failovers: 0, failoverKinds: [], errors: [], handoffs: { published: 0 } },
+  sonar: { total: 2, pending_approval: 2 }, tests: { total: 0 }, bus: { total: 0, recent: [], byType: {} }, ...extra
+})
+const busy = {
+  total: 3, byType: { 'tests.request': 2, regression: 1 },
+  recent: [
+    { id: 't1', type: 'tests.request', from: 'sonar', to: 'mutation', cause: 'reviewer <b>wanted</b> tests', status: 'done', key: 'k1' },
+    { id: 't2', type: 'regression', from: 'patrol', to: 'mutation', status: 'failed', result: { reason: 'no draft' }, key: 'k2' }
+  ]
+}
+const sections = page => page.querySelectorAll('.morningSection h2').map(n => n.textContent)
+
+test('morning page for a finished crew shows every section in order', () => {
+  const finished = calm({ stats: { ...calm().stats, resumes: 1, downtimeMs: 180000, heartbeats: 358, handoffs: { published: 3, byType: { regression: 1 } } }, bus: busy,
+    sonar: { total: 3, pending_approval: 1, held: 1 }, tests: { total: 1, pending_approval: 1 } })
+  const page = renderMorningPage(doc, { crews: [finished], queue, now: T0 + 7 * 3600000 })
+  assert.equal(page.attributes['data-crew'], 'night')
+  assert.equal(page.querySelector('h1').textContent, 'Morning report')
+  assert.equal(page.querySelector('#morningStatus').textContent, 'Shift complete')
+  assert.equal(page.querySelector('#morningStatus').className, 'tag green')
+  assert.equal(page.querySelector('.verdict').textContent, '6.0 h unattended, 0 silent gaps over 6 min, 1 restart, 2 drafts ready')
+  assert.match(page.querySelector('.whenRow').textContent, /^Started.*Ended/)
+  assert.deepEqual(page.querySelectorAll('.kpi span').map(n => n.textContent), ['Drafts ready', 'Held', 'Handoffs between agents', 'Baskets audited', 'Tirion calls', 'Restarts survived'])
+  assert.deepEqual(page.querySelectorAll('.kpi strong').map(n => n.textContent), ['2', '1', '3', '613.2k', '9', '1'])
+  assert.match(page.querySelector('.kpis .green').textContent, /0 mismatches/)
+  const queuePanel = page.querySelector('.queuePanel')
+  assert.match(queuePanel.querySelector('.panelHead').textContent, /Ready for your approval1 pending/)
+  assert.equal(queuePanel.querySelectorAll('.qRow').length, 1)
+  assert.deepEqual(queuePanel.querySelectorAll('button').map(b => b.attributes['data-do']), ['qdiff1', 'qapp1', 'qrej1'])
+  assert.deepEqual(sections(page), ['What went wrong', 'How the agents handed off work', 'Proof it ran unattended'])
+  const problems = page.querySelectorAll('.problem')
+  assert.match(problems.map(p => p.textContent).join('|'), /Held · S1 · y\.mjs:2n/)
+  assert.match(page.querySelector('.problems').textContent, /Handoff failed · regressionno draft/)
+  assert.match(page.querySelector('.problems').textContent, /Shift restarted 1 time3m offline/)
+  assert.deepEqual(page.querySelectorAll('.typeCounts .chip').map(n => n.textContent), ['tests.request 2', 'regression 1'])
+  const loops = page.querySelectorAll('.loop')
+  assert.equal(loops.length, 2)
+  assert.match(loops[0].textContent, /Sonar Fixer → Mutation Huntertests\.request · reviewer <b>wanted<\/b> testsdone/)
+  assert.match(page.querySelector('.proof').textContent, /Observed6\.0 hLongest silence1 minHeartbeats358Restarts survived1Downtime3 min/)
+  assert.deepEqual(page.querySelectorAll('.morningActions button').map(b => [b.attributes['data-do'], b.textContent]),
+    [['copydigest', 'Copy digest'], ['crewreport', 'Download morning-report.md']])
+  const full = page.querySelector('.fullReport')
+  assert.equal(full.tagName, 'details')
+  assert.equal('open' in full.attributes, false)
+  assert.equal(full.querySelector('summary').textContent, 'Full morning report')
+  assert.equal(full.querySelector('.md p').textContent, '<script>alert(1)</script>')
+  const order = ['.morningHead', '.kpis', '.queuePanel', '.problems', '.handoffs', '.proof', '.morningActions', '.fullReport']
+  const kids = page.childNodes.map(n => n.className.split(' ').find(c => order.includes('.' + c)))
+  assert.deepEqual(kids.map(c => '.' + c), order)
+  assert.ok([...page.walk()].every(n => n.tagName !== 'script'))
+})
+
+test('morning page for a running crew shows time left and ticks it', () => {
+  const live = crew({ lastHeartbeat: iso(251), bus: { total: 0, recent: [], byType: {} } })
+  const page = renderMorningPage(doc, { crews: [live, calm({ id: 'old', name: 'old' })], queue: [], now: T0 + 252 * 60000 })
+  assert.equal(page.attributes['data-crew'], 'night')
+  assert.equal(page.querySelector('#morningStatus').textContent, 'Running · 1:48:00 left')
+  assert.equal(page.querySelector('#morningStatus').className, 'tag amber')
+  assert.match(page.querySelector('.whenRow').textContent, /Due/)
+  assert.match(page.querySelector('.queuePanel').textContent, /No drafts are waiting for approval/)
+  assert.match(page.querySelector('.handoffs').textContent, /No agent handed work to another tonight/)
+  tickMorning(page, live, T0 + 255 * 60000)
+  assert.equal(page.querySelector('#morningStatus').textContent, 'Running · 1:45:00 left')
+  tickMorning(page, null, 0)
+  tickMorning(h(doc, 'div'), live, 0)
+})
+
+test('morning page for a stopped crew says it stopped early', () => {
+  const page = renderMorningPage(doc, { crews: [crew({ lastHeartbeat: iso(251) })], queue: [], now: T0 + 400 * 60000 })
+  assert.equal(page.querySelector('#morningStatus').textContent, 'Stopped early')
+  assert.equal(page.querySelector('#morningStatus').className, 'tag red')
+  assert.match(page.querySelector('.whenRow').textContent, /Last heartbeat/)
+  assert.match(page.querySelector('.verdict').textContent, /1 restart, 2 drafts ready$/)
+})
+
+test('morning page with no crews explains how to start one', () => {
+  const page = renderMorningPage(doc, { crews: [], queue: [] })
+  assert.match(page.textContent, /No night shift yet/)
+  assert.equal(page.querySelector('.kpis'), null)
+  assert.equal(renderMorningPage(doc, { crews: undefined }).querySelector('.morningHead'), null)
+})
+
+test('morning page for a crew with no problems says so', () => {
+  const page = renderMorningPage(doc, { crews: [calm()], queue: [], now: T0 + 7 * 3600000 })
+  assert.equal(page.querySelector('.problems .calm').textContent, 'Nothing went wrong tonight.')
+  assert.equal(page.querySelectorAll('.problem').length, 0)
+  assert.match(page.querySelector('.handoffs').textContent, /No agent handed work/)
+  const bare = calm({ digest: null, report: null })
+  const plain = renderMorningPage(doc, { crews: [bare], queue: [], now: T0 + 7 * 3600000 })
+  assert.equal(plain.querySelectorAll('.morningActions button').length, 0)
+  assert.match(plain.querySelector('.fullReport').textContent, /writes the report after its first cycle/)
+})
+
+test('queue can show only pending drafts with a custom empty message', () => {
+  const panel = renderQueue(doc, queue, { runId: 'night', pendingOnly: true })
+  assert.equal(panel.querySelectorAll('.qRow').length, 1)
+  assert.match(renderQueue(doc, [], { empty: 'Nothing here' }).textContent, /Nothing here/)
 })

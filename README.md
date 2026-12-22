@@ -44,7 +44,7 @@ tirion auth login --setup          # Tirion signed in (Claude Code profile works
 caffeinate -dimsu scripts/night-shift.sh tonight
 ```
 
-`scripts/night-shift.sh` is a watchdog: if the supervisor crashes or is killed, it restarts in 5 seconds, and Omega resumes every in-flight workflow from its last checkpoint. Re-running the same name always resumes. Flags: `--hours 6 --tick-ms 300000 --heartbeat-ms 60000 --no-patrol`.
+`scripts/night-shift.sh` is a watchdog: if the supervisor crashes or is killed, it restarts in 5 seconds, and Omega resumes every in-flight workflow from its last checkpoint. Re-running the same name always resumes. Flags: `--hours 6 --tick-ms 300000 --heartbeat-ms 60000 --pace-ms 0 --no-patrol`. `--pace-ms N` (default 0 = off) spreads real model jobs over the night: after a routine Sonar or Mutation job starts, the next one waits at least N ms, so the backlog is not drained in the first hour. Handoff tasks between agents are never paced. Ticks skipped for pacing are quiet and are logged as `paced` with the minutes until the next job. The last job time is saved in `shift.json`, so pacing survives restarts. Changing `--pace-ms` on an existing run name needs a fresh run name.
 
 Outputs in `runs/<name>/`: `night-shift.log` / `.jsonl` (timestamped events), `morning-report.md` (wins **and** what went wrong), `morning-digest.txt` (Slack-ready), `queue.json` + `tests-queue.json` (drafts), `drafts/*.patch`, `crew.json` (live snapshot for the console). Check the evidence with `node src/evidence.mjs runs/<name>/night-shift.jsonl` (Node 24). It flags any silence longer than 6 minutes, a span under six hours, or a missing end record.
 

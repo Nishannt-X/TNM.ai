@@ -5,7 +5,8 @@ import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rm
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
-  buildRepairPrompt, buildReviewPrompt, loadQueue, makeFilePatch, parseReview, runTriageCycle, verifyCandidate, writeTriageReport
+  buildRepairPrompt, buildReviewPrompt, isCommentOnlyChange, loadQueue, makeFilePatch, parseReview, runTriageCycle, stripComments,
+  triageQueue, verifyCandidate, writeTriageReport
 } from '../src/triage.mjs'
 
 const MIN = 60 * 1000
@@ -310,7 +311,7 @@ test('checkpoints for a different job are rejected; deferred retries restart fre
   const c = clock()
   const env = { ...fixture(t), now: c.now }
   await cycle(env, { repair: async () => FIXED, verify: passVerify, review: async () => { throw new FakeRouterError('empty') } })
-  const other = { ...ISSUE, key: 'iss9' }
+  const other = { ...ISSUE, key: 'iss9', line: 6 }
   cpSync(join(env.dir, 'issues/iss1'), join(env.dir, 'issues/iss9'), { recursive: true })
   const rejected = await cycle(env, { listIssues: scan(ISSUE, other), repair: fail('repair'), verify: fail('verify'), review: fail('review') })
   const held = rejected.items.find(i => i.key === 'iss9')
@@ -406,4 +407,161 @@ test('writeTriageReport is honest about stale scans and clean cycles', t => {
   assert.match(stale, /analysis is stale/)
   writeTriageReport(dir, { project: 'p', baseline: 'OK', revision: 'r', expectedSha: 's', stale: false, items: [], events: [] })
   assert.match(readFileSync(join(dir, 'morning-report.md'), 'utf8'), /What went wrong\n\n- Nothing this cycle\./)
+})
+
+test('stripComments and isCommentOnlyChange keep strings, templates and regexes intact', () => {
+  assert.equal(stripComments('a = "x // y" // z\nb = 1 /* c */ + 2\n'), 'a = "x // y" \nb = 1   + 2\n')
+  assert.equal(stripComments("s = '/* keep */' // gone"), "s = '/* keep */' ")
+  const template = stripComments('x = `a ${ /* c */ b } // t ${`/* n */`}` /* d */')
+  assert.ok(template.includes('// t') && template.includes('/* n */') && !template.includes('/* c */') && !template.includes('/* d */'))
+  assert.ok(stripComments('r = /["\']\\/\\//g // note').includes('\\/\\//g'))
+  assert.equal(stripComments('r = /[/]x/ // note'), 'r = /[/]x/ ')
+  assert.equal(stripComments('h = a / 2 / 3 // half'), 'h = a / 2 / 3 ')
+  assert.equal(stripComments('return /a\\/b/.test(x) // c'), 'return /a\\/b/.test(x) ')
+
+  assert.equal(isCommentOnlyChange("const u = 'http://x'\n", "const u = 'http://x' // NOSONAR\n"), true)
+  assert.equal(isCommentOnlyChange('const a = 1\n', 'const a = 1\n/* why\n   not */\n// another\n'), true)
+  assert.equal(isCommentOnlyChange("const u = 'http://x'\n", "const u = 'https://x'\n"), false)
+  assert.equal(isCommentOnlyChange("const u = 'http://x'\n", "const u = 'http:'\n"), false)
+  assert.equal(isCommentOnlyChange("const s = '/* a */'\n", "const s = ''\n"), false)
+  assert.equal(isCommentOnlyChange('const r = /[/]x/\n', 'const r = /[/]y/\n'), false)
+  assert.equal(isCommentOnlyChange('const a = 1\n', 'const a = 2 // one more\n'), false)
+})
+
+test('verifyCandidate rejects comment-only edits and suppression markers before tests', async t => {
+  const { repoDir } = fixture(t)
+  let ran = 0
+  const runTests = async () => { ran++; return { ok: true, stage: 'tests', output: 'passed' } }
+  const expected = 'Candidate only adds a comment or suppression instead of fixing the code. If this finding is a false positive, say so in a short note instead of changing code.'
+  const check = candidate => verifyCandidate({ repoDir, file: 'src/a.mjs', source: SOURCE, candidate, runTests })
+  const suppressed = await check(SOURCE.replace('v5 = 5', 'v5 = 5 // NOSONAR javascript:S5332'))
+  assert.deepEqual(suppressed, { ok: false, stage: 'suppression', output: expected })
+  assert.equal((await check(SOURCE.replace('v5 = 5', 'v5 = 5 // just a note'))).stage, 'suppression')
+  assert.equal((await check(SOURCE.replace('v5 = 5', 'v5 = 5 /* nosonar */'))).stage, 'suppression')
+  assert.equal((await check('// eslint-disable-next-line no-x\n' + SOURCE)).stage, 'suppression')
+  assert.equal((await check(SOURCE.replace('v5 = 5', 'v5 = 50 // eslint-disable-line no-x'))).stage, 'suppression')
+  assert.equal((await check(SOURCE.replace('v5 = 5', 'v5 = 50 // NOSONAR'))).stage, 'suppression')
+  assert.equal(ran, 0)
+  const already = SOURCE.replace('v5 = 5', 'v5 = 5 // NOSONAR')
+  const kept = await verifyCandidate({ repoDir, file: 'src/a.mjs', source: already, candidate: already.replace('v6 = 6', 'v6 = 60'), runTests })
+  assert.equal(kept.ok, true)
+  const real = await check(SOURCE.replace('v5 = 5', 'v5 = 50 // bumped'))
+  assert.equal(real.ok, true)
+  assert.equal(ran, 2)
+})
+
+test('repair prompt documents rejected suppressions and the FALSE_POSITIVE answer', () => {
+  const prompt = buildRepairPrompt({ file: 'src/a.mjs', source: SOURCE, issue: ISSUE })
+  assert.match(prompt, /NOSONAR, eslint-disable\) and comment-only edits are rejected/)
+  assert.match(prompt, /exactly one line[^\n]*FALSE_POSITIVE: <short reason>/)
+})
+
+test('a FALSE_POSITIVE repair reply is held without verification or review', async t => {
+  const env = fixture(t)
+  let repairs = 0
+  const res = await cycle(env, {
+    repair: async () => { repairs++; return '  FALSE_POSITIVE: the URL is a test fixture, not a request\n' },
+    verify: fail('verify'),
+    review: fail('review')
+  })
+  const item = res.items[0]
+  assert.equal(repairs, 1)
+  assert.equal(item.status, 'held')
+  assert.equal(item.verification.ok, false)
+  assert.equal(item.verification.stage, 'false_positive')
+  assert.equal(item.verification.output, 'the URL is a test fixture, not a request')
+  assert.equal(item.patchFile, null)
+  assert.equal(res.held, 1)
+  const report = readFileSync(join(env.dir, 'morning-report.md'), 'utf8')
+  assert.match(report, /What went wrong[\s\S]*iss1.*held.*false positive[\s\S]*the URL is a test fixture/)
+  assert.deepEqual(loadQueue(join(env.dir, 'queue.json'))[0].verification.stage, 'false_positive')
+})
+
+test('a FALSE_POSITIVE appeal reply after a rejected candidate is held, not verified as code', async t => {
+  const env = fixture(t)
+  const feedbacks = []
+  let verifies = 0
+  const res = await cycle(env, {
+    repair: async ({ feedback }) => {
+      feedbacks.push(feedback)
+      return feedbacks.length === 1 ? FIXED : '```\nFALSE_POSITIVE: v5 is intentionally 5\n```'
+    },
+    verify: async () => { verifies++; return { ok: false, stage: 'suppression', output: 'only a comment' } },
+    review: fail('review')
+  })
+  assert.equal(feedbacks.length, 2)
+  assert.match(feedbacks[1], /only a comment/)
+  assert.equal(verifies, 1)
+  assert.equal(res.items[0].status, 'held')
+  assert.equal(res.items[0].verification.stage, 'false_positive')
+  assert.equal(res.items[0].verification.output, 'v5 is intentionally 5')
+})
+
+test('triageQueue groups same-file same-line issues under the best-ranked primary', () => {
+  const issues = [
+    { key: 'a', rule: 'javascript:S5850', severity: 'MINOR', type: 'CODE_SMELL', file: 'src/c.mjs', line: 126, message: 'anchor' },
+    { key: 'b', rule: 'javascript:S8786', severity: 'MAJOR', type: 'CODE_SMELL', file: 'src/c.mjs', line: 126, message: 'unsafe regex' },
+    { key: 'c', rule: 'javascript:S1', severity: 'MINOR', type: 'BUG', file: 'src/c.mjs', line: 127, message: 'next line' },
+    { key: 'd', rule: 'javascript:S2', severity: 'MINOR', type: 'BUG', file: 'src/d.mjs', line: 126, message: 'other file' }
+  ]
+  const plan = triageQueue(issues, { limit: 5 })
+  assert.deepEqual(plan.selected.map(i => i.key), ['b', 'c', 'd'])
+  assert.deepEqual(plan.selected[0].related, [{ key: 'a', rule: 'javascript:S5850', message: 'anchor' }])
+  assert.equal(plan.selected[1].related, undefined)
+  assert.equal(plan.total, 3)
+  assert.deepEqual(triageQueue(issues, { doneKeys: ['b'] }).selected.map(i => i.key), ['c', 'd', 'a'])
+})
+
+test('same-line issues share one repair call and the extra issue is recorded as merged', async t => {
+  const c = clock()
+  const env = { ...fixture(t), now: c.now }
+  const second = { ...ISSUE, key: 'iss2', rule: 'javascript:S8786', message: 'unsafe regex at v5', severity: 'MINOR' }
+  const prompts = []
+  const reviewPrompts = []
+  const workers = {
+    listIssues: scan(ISSUE, second),
+    repair: async input => { prompts.push(buildRepairPrompt(input)); return FIXED },
+    verify: passVerify,
+    review: async input => { reviewPrompts.push(buildReviewPrompt(input)); return APPROVE }
+  }
+  const res = await cycle(env, workers, { maxIssues: 2 })
+  assert.equal(prompts.length, 1)
+  assert.match(prompts[0], /fix v5/)
+  assert.match(prompts[0], /unsafe regex at v5/)
+  assert.match(prompts[0], /javascript:S8786/)
+  assert.match(reviewPrompts[0], /javascript:S8786/)
+  assert.match(reviewPrompts[0], /unsafe regex at v5/)
+  assert.equal(res.processed, 1)
+  const [primary, merged] = res.items
+  assert.equal(primary.key, 'iss1')
+  assert.equal(primary.status, 'pending_approval')
+  assert.deepEqual(primary.relatedKeys, ['iss2'])
+  assert.equal(merged.key, 'iss2')
+  assert.equal(merged.status, 'merged')
+  assert.equal(merged.mergedInto, 'iss1')
+  assert.equal(merged.issue.file, 'src/a.mjs')
+  assert.equal(merged.patchFile, null)
+  const report = readFileSync(join(env.dir, 'morning-report.md'), 'utf8')
+  assert.match(report, /javascript:S1234 \(MAJOR\).*\+1 related/)
+  assert.doesNotMatch(report, /## javascript:S8786/)
+
+  c.at = T0 + 60 * MIN
+  const again = await cycle(env, { ...workers, repair: fail('repair'), review: fail('review') }, { maxIssues: 2 })
+  assert.equal(again.processed, 0)
+  assert.equal(again.items.length, 2)
+
+  const freed = await cycle(env, { ...workers, listIssues: scan(second), repair: async () => FIXED }, { maxIssues: 2 })
+  assert.equal(freed.items.find(i => i.key === 'iss2').status, 'pending_approval')
+})
+
+test('a new issue on a line with an unresolved draft is not drafted separately', async t => {
+  const c = clock()
+  const env = { ...fixture(t), now: c.now }
+  const held = await cycle(env, { repair: async () => FIXED, verify: passVerify, review: async () => '{"verdict":"request_changes","risk":"low","notes":"no"}' })
+  assert.equal(held.items[0].status, 'held')
+  const late = { ...ISSUE, key: 'iss3', rule: 'javascript:S9' }
+  c.at = T0 + 60 * MIN
+  const next = await cycle(env, { listIssues: scan(ISSUE, late), repair: fail('repair'), verify: fail('verify'), review: fail('review') }, { maxIssues: 2 })
+  assert.equal(next.processed, 0)
+  assert.equal(next.items.length, 1)
 })
