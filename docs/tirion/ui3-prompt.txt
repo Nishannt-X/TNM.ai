@@ -1,0 +1,11 @@
+Simplify the web console's navigation. The owner is confused because "Past runs" on Night Shift and the Runs page list different things, and because there are six tabs. Read src/ui/app.js, src/ui/crew-view.js, src/ui/night-view.js, src/console.mjs and tests first.
+
+New top bar, exactly four tabs, in this order:
+1. "Night Shift" (#crew): the live or latest shift only. Remove the run picker and "Past runs" from this page. When an older shift is opened from History, show a slim banner "You are viewing an older shift" with a link "Back to the latest".
+2. "Morning report" (#reports): the latest version 2 shift, or the newest shift when there is none. Move the old single-run reports to History.
+3. "Contracts" (#contracts): rules waiting for approval and rules in force. Move the old "sleep contracts" controls into a closed <details> named "Older: timed auto-approval for single runs".
+4. "History" (#runs): ONE list of everything that ever ran, newest first: night shifts of both versions and the older single jobs. Each row has the name, a plain type label ("Night shift", "Trial", "Pricing patrol", "Issue triage", "Demo", "Single repair"), date, length, a plain status (Running, Finished, Stopped early, Waiting for review) and results in a few words. A shift planned for under 3 hours is a "Trial". Clicking opens it in the right view. The drafts from older shifts that still wait for review sit below in a closed <details> "Older drafts (N)". Move "New run" and the Counterexample demo entry here.
+Remove "Overview" from the bar: #overview redirects to #crew, or to #runs when there are no shifts. "Tools" leaves the bar and opens from the round "ND" button menu; #tools keeps working. Every old link must still work.
+
+The list logic goes in a pure tested module src/ui/history-format.js. Never innerHTML for new code. Keep the design tokens, both themes, 375 px, text at least 12px, sentence case, no em dashes. Update tests. No git, no servers.
+Finish by running: node --test --test-reporter=tap test/console.test.mjs test/crew-format.test.mjs test/crew-view.test.mjs test/night-format.test.mjs test/night-view.test.mjs and new tests ; npm run lint ; npm run build. Fix every failure.

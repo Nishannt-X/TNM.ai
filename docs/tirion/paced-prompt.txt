@@ -1,0 +1,20 @@
+You are building TNM.ai (Node 24 ESM, no semicolons, 2-space indent, small functions, no new dependencies). Work only inside the current directory. Do not run any git command, do not touch runs/ or node_modules, and do not start servers. Implement both parts, with tests, then run the tests.
+
+PART 1: pacing in src/night-shift.mjs
+- Add a CLI flag `--pace-ms N` (default 0 = off; must be >= 0 and finite, otherwise throw 'Invalid timing flags'). Include it in the usage string. parseArgs returns paceMs.
+- Purpose: spread routine model jobs across the whole night instead of draining the backlog in the first hour.
+- In modelLanes(): bus tasks (handoffs) must still run immediately and are never paced. Only the routine lanes loop at the end is paced: if opts.paceMs > 0 and less than paceMs passed since state.lastRoutineJobAt, skip the routine lanes for this tick and log('shift', 'paced', { nextInMin }) where nextInMin is rounded up. When a routine lane reports processed > 0, set state.lastRoutineJobAt to the time that job STARTED and save(metaFile, state), so pacing survives restarts.
+- If the lanes find no work, do not update lastRoutineJobAt.
+- The saved run `config` object is compared on resume. Add paceMs to it ONLY when it is greater than 0, so runs started before this change still resume.
+- Tests in test/night-shift.test.mjs: parseArgs, routine jobs are paced, a bus task is not paced, and pacing state is saved.
+
+PART 2: past runs in src/ui/crew-format.js and src/ui/crew-view.js (plus src/ui/style.css)
+- A crew with no `ended` whose last heartbeat is older than 30 minutes is "stopped". Export `isStopped(crew, now)` from crew-format.js. pulse() returns { tone: 'done', label: 'Stopped', detail: 'Stopped early, last heartbeat ...' } for it. Between 7 and 30 minutes it stays red 'No signal'.
+- A stopped crew must show no ticking countdown: elapsed time freezes at its last heartbeat and the remaining text says 'Stopped early'. Read how the clock and tickCrew work and handle both.
+- pickCrew(crews, id, now = Date.now()): explicit id first, then the newest running (not ended, not stopped) crew, then the newest ended crew with the longest planned duration, else the first.
+- The run picker shows the selected/current crew directly, and puts the other runs inside a native <details class="pastRuns"> with <summary>Past runs (N)</summary>, closed by default. Every run stays reachable. Never use innerHTML.
+- Update or add tests in test/crew-format.test.mjs and test/crew-view.test.mjs.
+
+Also document --pace-ms in README.md next to the other flags, saying plainly that it spreads real jobs over the night and that quiet ticks are logged as paced.
+
+Finish by running: node --test --test-reporter=tap test/*.test.mjs ; npm run lint ; npm run build. Fix anything that fails. End with a short summary of the files you changed and the results.

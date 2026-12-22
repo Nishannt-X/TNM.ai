@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 632" role="img" aria-labelledby="t d" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
+  <title id="t">How the night manager's nine agents hand work to each other</title>
+  <desc id="d">Scout gives one job at a time to a maker: Builder, Bug Hunter, Fixer, Contract Keeper, Sonar Fixer or Mutation Hunter. Independent checks and the Reviewer accept it or send it back. Sentinel commits accepted work to the night branch, which SonarQube scans again. Bugs go from Bug Hunter to Fixer to Contract Keeper, and a person approves each rule.</desc>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b9bd0"/></marker>
+    <marker id="r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#fb7185"/></marker>
+    <style>
+      .c{fill:#121a36;stroke:#33426f;stroke-width:1.3}.h{fill:#f1f4ff;font-size:17px;font-weight:700}.s{fill:#a9b6da;font-size:13px}.l{fill:#c3cdec;font-size:13px}
+      .w{fill:none;stroke:#8b9bd0;stroke-width:2;stroke-dasharray:7 7;animation:m 1.6s linear infinite}.b{stroke:#fb7185}.g{stroke:#34d399}.o{stroke:#fbbf24}
+      @keyframes m{to{stroke-dashoffset:-28}}@media (prefers-reduced-motion:reduce){.w{animation:none}}
+    </style>
+  </defs>
+  <rect width="1280" height="632" rx="18" fill="#0a0f22"/>
+  <text x="40" y="48" fill="#f1f4ff" font-size="25" font-weight="800">The night manager</text>
+  <text x="40" y="73" class="s">One job at a time. Every step is saved by Omega, so a crash continues where it stopped.</text>
+
+  <rect class="c" x="40" y="250" width="170" height="92" rx="13" style="stroke:#a78bfa"/><text x="60" y="283" class="h">Scout</text><text x="60" y="305" class="s">finds the work,</text><text x="60" y="323" class="s">picks the next job</text>
+
+  <g>
+    <rect class="c" x="330" y="105" width="250" height="66" rx="13" style="stroke:#60a5fa"/><text x="350" y="133" class="h">Builder</text><text x="350" y="154" class="s">backlog features with tests</text>
+    <rect class="c" x="330" y="187" width="250" height="66" rx="13" style="stroke:#fb7185"/><text x="350" y="215" class="h">Bug Hunter</text><text x="350" y="236" class="s">proves bugs with failing tests</text>
+    <rect class="c" x="330" y="269" width="250" height="66" rx="13" style="stroke:#fb923c"/><text x="350" y="297" class="h">Fixer</text><text x="350" y="318" class="s">makes those tests pass</text>
+    <rect class="c" x="330" y="351" width="250" height="66" rx="13" style="stroke:#fbbf24"/><text x="350" y="379" class="h">Contract Keeper</text><text x="350" y="400" class="s">a rule so it cannot come back</text>
+    <rect class="c" x="330" y="433" width="250" height="66" rx="13" style="stroke:#22d3ee"/><text x="350" y="461" class="h">Sonar Fixer</text><text x="350" y="482" class="s">real SonarQube findings</text>
+    <rect class="c" x="330" y="515" width="250" height="66" rx="13" style="stroke:#f472b6"/><text x="350" y="543" class="h">Mutation Hunter</text><text x="350" y="564" class="s">tests that catch planted bugs</text>
+  </g>
+  <path class="w" marker-end="url(#a)" d="M210,296 H268 V138 H326"/><path class="w" marker-end="url(#a)" d="M268,220 H326"/><path class="w" marker-end="url(#a)" d="M268,296 V466 H326"/><path class="w" marker-end="url(#a)" d="M268,466 V548 H326"/>
+  <path class="w b" marker-end="url(#r)" d="M480,253 V267"/><path class="w o" marker-end="url(#a)" d="M480,335 V349"/>
+
+  <path class="w" marker-end="url(#a)" d="M580,138 H622 V296 H664"/><path class="w" d="M580,220 H622"/><path class="w" d="M580,302 H622"/><path class="w" d="M580,384 H622 V296"/><path class="w" d="M580,466 H622 V384"/><path class="w" d="M580,548 H622 V466"/>
+  <rect class="c" x="668" y="237" width="190" height="118" rx="13" style="stroke:#22d3ee"/><text x="688" y="268" class="h">Checks, then</text><text x="688" y="290" class="h">Reviewer</text><text x="688" y="315" class="s">fresh sandboxed copy,</text><text x="688" y="333" class="s">second Tirion session</text>
+  <path class="w b" marker-end="url(#r)" d="M763,355 V598 H300 V384 H326"/><text x="318" y="614" class="l">sent back with the exact reason, up to 3 rounds</text>
+
+  <path class="w g" marker-end="url(#a)" d="M858,296 H916"/><text x="861" y="284" class="l">accepted</text>
+  <rect class="c" x="920" y="250" width="150" height="92" rx="13" style="stroke:#34d399"/><text x="940" y="283" class="h">Sentinel</text><text x="940" y="305" class="s">commits, tests</text><text x="940" y="323" class="s">again, pushes</text>
+  <path class="w g" marker-end="url(#a)" d="M1070,296 H1106"/>
+  <rect x="1110" y="237" width="140" height="118" rx="13" fill="#0f2a24" stroke="#34d399" stroke-width="1.6"/><text x="1128" y="268" class="h">Draft PR</text><text x="1128" y="293" class="s">one branch,</text><text x="1128" y="311" class="s">proof for each</text><text x="1128" y="329" class="s">change</text>
+  <path class="w" marker-end="url(#a)" d="M1180,237 V92 H125 V246"/><text x="700" y="84" class="l">SonarQube scans every push, and new findings go back to Scout</text>
+  <path class="w g" marker-end="url(#a)" d="M1180,355 V436"/>
+  <rect x="1010" y="440" width="240" height="104" rx="13" fill="#2b210d" stroke="#fbbf24" stroke-width="1.6"/><text x="1030" y="472" class="h">You</text><text x="1030" y="497" class="s">merge the pull request, or not.</text><text x="1030" y="517" class="s">Approve a rule once, and every</text><text x="1030" y="535" class="s">later change must pass it.</text>
+</svg>

@@ -1,0 +1,5 @@
+Write the first working draft of the Corner Shop backend described in shop/SPEC.md. Work only in shop/ and in test files named test/shop-*.test.mjs. Read shop/SPEC.md first.
+Create every module it names: errors, money, catalog, inventory, cart, coupons, tax, shipping, orders, refunds, reports (all shop/<name>.mjs). Node 24 ESM, no dependencies, 2-space indent, no semicolons.
+Do not implement shop/backlog.json: those are future features. Do not edit SPEC.md or backlog.json.
+This is a first draft for a team to build on: write straightforward code, and for each module add one short test file covering the main happy path. A separate team will write the deeper tests later.
+Do not run git and do not touch other folders. Finish by running: node --test --test-reporter=tap test/shop-*.test.mjs
