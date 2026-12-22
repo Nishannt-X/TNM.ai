@@ -239,3 +239,21 @@ test('parseResult takes the last RESULT line and never throws', () => {
     assert.equal(parseResult(bad), null)
   }
 })
+
+test('an agent session stopped by a refused command continues in its workspace, and one failure does not park the route', async () => {
+  const refused = { stdout: '', stderr: 'permission: shell, denied under fail-on-ask: This destructive action needs your approval', code: 1 }
+  const env = setup((id, n) => n === 1 ? refused : { stdout: 'done\nRESULT: {"summary":"ok"}', stderr: DONE, code: 0 })
+  try {
+    const { agent } = await import('../src/worker.mjs')
+    assert.equal((await agent('job', { cwd: '/tmp', role: 'builder' })).result.summary, 'ok')
+    assert.match(env.calls[1].prompt, /^You are continuing this job/)
+    assert.ok(env.events.some(e => e.event === 'continued' && /destructive/.test(e.message)))
+  } finally { env.cleanup() }
+  const env2 = setup(() => ({ stderr: 'error: boom', code: 1 }))
+  try {
+    const { agent } = await import('../src/worker.mjs')
+    await assert.rejects(agent('job', { cwd: '/tmp' }), error => error.kind === 'failed')
+    assert.ok(routerStatus().routes.every(route => route.parkedUntil === null))
+    assert.match(env2.events[0].message, /boom/)
+  } finally { env2.cleanup() }
+})

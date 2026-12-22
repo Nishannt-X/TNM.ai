@@ -103,7 +103,7 @@ const strongFeature = (mod, tests) => (prompt, cwd) => {
 
 test('buildWorkPrompt makes a strong engineer for every kind', () => {
   const kinds = {
-    bughunt: [/bug hunter/, /boundaries/, /rounding/, /mutation of inputs/, /ordering/, /repeated values/, /error codes/, /Quote the spec sentence in each test name/, /test\/shop-bug-<module>\.test\.mjs/, /FAIL on the current code by an assertion/],
+    bughunt: [/bug hunter/, /boundaries/, /rounding/, /mutation of inputs/, /ordering/, /repeated values/, /error codes/, /Quote the spec or criteria sentence in each test name/, /test\/shop-bug-<module>\.test\.mjs/, /FAIL on the current code by an assertion/],
     bugfix: [/fix the cause, not the symptom/i, /failing tests must pass/],
     repair: [/fix the cause rather than the symptom/],
     tests: [/exact value at the boundary/, /surviving mutants/, /Only change test\/shop-\*\.test\.mjs/],

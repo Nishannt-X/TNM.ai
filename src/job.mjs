@@ -47,6 +47,7 @@ const COMMON_RULES = [
   'Only shop/*.mjs and test/shop-*.test.mjs may change, at most 700 changed lines in total.',
   'Shop and test code may import only node:test, node:assert, node:assert/strict, node:crypto, node:util and relative files inside shop/.',
   'Never use node:fs, child_process, network modules, fetch, eval, the Function constructor, process.env, process.exit, require or dynamic import.',
+  'Change files only with your edit tools. Shell redirection, heredocs, sed -i, rm, mv and cp are refused and end your session. Use the shell only to read and to run node.',
   'No suppression comments (NOSONAR, eslint-disable). Do not use git; the crew commits for you.'
 ]
 
@@ -58,7 +59,7 @@ const KIND_GUIDANCE = {
       'Think about boundaries (exactly at, one below, one above a limit), rounding (halves, cents, floating point), mutation of inputs (does the function change its arguments or share state?), ordering (sorting, ties, insertion order), repeated values (duplicates, the same item twice) and error codes (exact error type, code and message).',
       'Run small scripts with `node -e` or `node --input-type=module -e` against the module to observe what it really does before you decide that something is a bug.',
       'Write ONE test per real deviation, all in one new file named test/shop-bug-<module>.test.mjs (the module name without extension).',
-      'Quote the spec sentence in each test name, for example test(\'SPEC "Orders of 50 or more ship free": exactly 50 ships free\', ...). A test must be small, deterministic and assert the value the spec demands.',
+      'Quote the spec or criteria sentence in each test name, for example test(\'SPEC "Orders of 50 or more ship free": exactly 50 ships free\', ...). A test must be small, deterministic and assert the value the spec demands.',
       'Each of your tests must FAIL on the current code by an assertion (an AssertionError). A syntax error, a missing import or a thrown TypeError is not proof.',
       'Do not change shop code or existing tests. If you find no real deviation, create no file and say "no bug found" in the summary; an honest empty result is a good result.'
     ],
@@ -132,7 +133,7 @@ function listLines(items) {
 function dataSections(job) {
   const data = job.data && typeof job.data === 'object' ? job.data : {}
   const sections = []
-  if (Array.isArray(job.criteria) && job.criteria.length) sections.push(`Criteria (each one needs a test):\n${listLines(job.criteria)}`)
+  if (Array.isArray(job.criteria) && job.criteria.length) sections.push(`${job.kind === 'feature' ? 'Criteria (each one needs a test)' : 'Acceptance criteria of this module, which are part of its contract'}:\n${listLines(job.criteria)}`)
   if (Array.isArray(data.bugs) && data.bugs.length) sections.push(`The proven bugs:\n${listLines(data.bugs)}`)
   if (Array.isArray(data.findings) && data.findings.length) sections.push(`SonarQube findings:\n${listLines(data.findings.map(f => `${f.rule} (${f.severity}) at ${f.file}:${f.line}: ${f.message}`))}`)
   if (Array.isArray(data.survivors) && data.survivors.length) {

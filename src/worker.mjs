@@ -135,6 +135,8 @@ export function tirionBinary(dirs = TIRION_DIRS) {
 }
 
 const AGENT_TIMEOUT_MS = 12 * 60 * 1000
+const MAX_CONTINUES = 3
+const CONTINUE_NOTE = 'You are continuing this job. Your last session was stopped because a shell command needed approval, and nobody is here to approve it. Your files are still in the working directory: look at them first and finish the job. Change files only with your edit tools. Never use shell redirection (> or >>), heredocs, sed -i, rm, mv, cp or git.'
 
 // Arguments for a Tirion agent that works with real tools inside one workspace. Exported for tests.
 export function agentArgs(prompt, route, mode = 'edit') {
@@ -177,9 +179,15 @@ export async function defaultRun(prompt, route, { timeoutMs, maxBuffer, agent = 
   }
 }
 
+// The lines of a failed run that say why, without the list of tool calls.
+export function failureText({ stderr = '', stdout = '' }) {
+  const lines = `${stdout}\n${stderr}`.split('\n').filter(line => /^(?:error|warning|permission|tirion: failed)|denied|not allowed/i.test(line.trim()))
+  return lines.slice(-4).join(' | ').slice(0, 500)
+}
+
 // One routing loop for ask() and agent(): skips parked routes, classifies each outcome, parks failures,
 // records usage and fails over. `call(route)` runs one request and returns the raw process result.
-async function routed(role, call) {
+async function routed(role, call, agentic = false) {
   const attempts = []
   for (const route of router.routes) {
     const park = router.parked[route.id]
@@ -198,12 +206,13 @@ async function routed(role, call) {
       return result.stdout.trim()
     }
     attempts.push({ route: route.id, kind: verdict.kind })
-    const hold = verdict.kind === 'quota' ? verdict.retryAt - router.now() : PARK_MS[verdict.kind]
+    // One failed agent session says little about the route, so only outages park it for agents.
+    const hold = verdict.kind === 'quota' ? verdict.retryAt - router.now() : agentic && verdict.kind === 'failed' ? 0 : PARK_MS[verdict.kind]
     if (hold > 0) {
       router.parked[route.id] = { until: router.now() + hold, kind: verdict.kind }
       persist()
     }
-    router.onEvent('failover', { role, route: route.id, kind: verdict.kind, ms, parkedUntil: hold > 0 ? new Date(router.now() + hold).toISOString() : null })
+    router.onEvent('failover', { role, route: route.id, kind: verdict.kind, ms, parkedUntil: hold > 0 ? new Date(router.now() + hold).toISOString() : null, ...(verdict.kind === 'failed' ? { message: failureText(result) } : {}) })
   }
   const kinds = new Set(attempts.map(a => a.kind))
   const kind = kinds.size === 1 ? [...kinds][0] : (attempts.every(a => ['parked', 'quota', 'rate_limit'].includes(a.kind)) ? 'quota' : 'failed')
@@ -275,7 +284,15 @@ export function parseResult(text) {
  * @returns {Promise<{ text: string, result: any }>}
  */
 export async function agent(prompt, { cwd, role = 'agent', mode = 'edit', timeoutMs = AGENT_TIMEOUT_MS }) {
-  const text = await routed(role, route => router.run(prompt, route, { timeoutMs, maxBuffer: 8 << 20, agent: true, cwd, mode }))
+  const text = await routed(role, async route => {
+    let result = await router.run(prompt, route, { timeoutMs, maxBuffer: 8 << 20, agent: true, cwd, mode })
+    // Strict permission mode cancels a session at its first refused command. The workspace is intact, so go on from there.
+    for (let i = 0; i < MAX_CONTINUES && !result.killed && result.stderr.includes('denied under fail-on-ask'); i++) {
+      router.onEvent('continued', { role, route: route.id, message: failureText(result) })
+      result = await router.run(`${CONTINUE_NOTE}\n\n${prompt}`, route, { timeoutMs, maxBuffer: 8 << 20, agent: true, cwd, mode })
+    }
+    return result
+  }, true)
   return { text, result: parseResult(text) }
 }
 

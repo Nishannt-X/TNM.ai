@@ -34,6 +34,14 @@ test('confirmed bugs come first, then suspected ones', () => {
   assert.equal(check.data.bugId, 'B1')
 })
 
+test('a fixed bug becomes a contract, and features are hunted against their own criteria', () => {
+  const bugs = [{ id: 'B1', status: 'fixed', commit: 'abc', module: 'shop/tax.mjs', title: 'rounds twice', items: [{ title: 'x' }] }]
+  const job = nextJob({ backlog, hashes, bugs })
+  assert.deepEqual([job.kind, job.agent, job.data.fixCommit], ['contract', 'keeper', 'abc'])
+  const history = [{ ...job, status: 'accepted' }, { kind: 'feature', key: 'SHOP-1', status: 'accepted' }]
+  assert.deepEqual(nextJob({ backlog, hashes: { 'shop/giftcards.mjs': 'h' }, bugs, history }).criteria, ['a'])
+})
+
 test('a failed job gets one more try with its failure, then rests', () => {
   const first = nextJob({ backlog })
   const second = nextJob({ backlog, history: [{ ...first, status: 'held', reason: 'suite failed' }] })

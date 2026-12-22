@@ -38,10 +38,13 @@ function bugfix({ history, bugs }) {
   })
 }
 
-function noticed({ history, bugs, hashes }) {
+// A feature's acceptance criteria are its contract, just like the spec is for the first modules.
+const criteriaOf = (backlog, module) => backlog.find(item => item.module === module)?.criteria ?? []
+
+function noticed({ history, bugs, hashes, backlog }) {
   const bug = bugs.find(b => b.status === 'noticed' && hashes[b.module] && open(history, 'check:' + b.id))
   return bug ? make(history, 'bughunt', 'check:' + bug.id, {
-    title: `Check a suspected bug in ${short(bug.module)}`, module: bug.module, files: [bug.module],
+    title: `Check a suspected bug in ${short(bug.module)}`, module: bug.module, files: [bug.module], criteria: criteriaOf(backlog, bug.module),
     goal: `${bug.foundBy} suspects a bug in ${bug.module}. Confirm it with a failing test, or show that the code is right.`,
     data: { bugId: bug.id, suspicion: { title: bug.title, expected: bug.expected, actual: bug.actual } }
   }) : null
@@ -64,12 +67,12 @@ function feature({ history, backlog }) {
   }) : null
 }
 
-function bughunt({ history, hashes }) {
+function bughunt({ history, hashes, backlog }) {
   const module = Object.keys(hashes).sort().map(m => [m, `hunt:${m}:${hashes[m]}`])
     .filter(([, key]) => open(history, key))
     .sort((a, b) => huntsOf(history, a[0]) - huntsOf(history, b[0]))[0]
   return module ? make(history, 'bughunt', module[1], {
-    title: `Hunt for bugs in ${short(module[0])}`, module: module[0], files: [module[0]],
+    title: `Hunt for bugs in ${short(module[0])}`, module: module[0], files: [module[0]], criteria: criteriaOf(backlog, module[0]),
     goal: `Compare ${module[0]} with its contract and prove any real deviation with a failing test.`
   }) : null
 }
