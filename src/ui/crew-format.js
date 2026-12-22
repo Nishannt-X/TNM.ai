@@ -322,14 +322,29 @@ export function inline(text) {
   return parts
 }
 
+// Line classifiers written without regular expressions to avoid backtracking on long lines.
+function headingOf(row) {
+  let level = 0
+  while (level < row.length && row[level] === '#') level++
+  if (level < 1 || level > 3 || (row[level] !== ' ' && row[level] !== '\t')) return null
+  return [row, '#'.repeat(level), row.slice(level).trim()]
+}
+
+function bulletOf(row) {
+  const body = row.trimStart()
+  if ((body[0] !== '-' && body[0] !== '*') || (body[1] !== ' ' && body[1] !== '\t')) return null
+  const rest = body.slice(1).trim()
+  return rest ? [row, rest] : null
+}
+
 export function parseMarkdown(text) {
   const blocks = []
   let paragraph = null
   let list = null
   for (const raw of String(text ?? '').split('\n')) {
     const row = raw.trimEnd()
-    const heading = /^(#{1,3})\s+(.*)$/.exec(row)
-    const bullet = /^\s*[-*]\s+(.*)$/.exec(row)
+    const heading = headingOf(row)
+    const bullet = bulletOf(row)
     if (!row.trim()) {
       paragraph = list = null
     } else if (heading) {

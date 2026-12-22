@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
 // Tirion router: every model request in TNM goes through here. It tries each configured
@@ -100,12 +100,24 @@ export function parseReset(text, now = Date.now()) {
   return now + PARK_MS.quota
 }
 
+// Read the digits (with thousands commas) right before a label, without a backtracking regex.
+function numberBefore(line, label) {
+  const end = line.indexOf(label)
+  if (end <= 0) return null
+  let start = end
+  while (start > 0 && /[\d,]/.test(line[start - 1])) start--
+  const digits = line.slice(start, end)
+  return /\d/.test(digits) ? digits : null
+}
+
 export function parseUsage(text) {
   const line = /completed in [^\n]*/.exec(String(text))?.[0]
   if (!line) return null
   const parts = line.split(',').map(s => s.trim())
   const model = parts.find(p => /^[a-z][\w.-]*-\d/i.test(p) && !/tokens|\$/.test(p)) ?? null
-  const tokens = /([\d,]+) input and ([\d,]+) output tokens/.exec(line)
+  const input = numberBefore(line, ' input and ')
+  const output = numberBefore(line, ' output tokens')
+  const tokens = input !== null && output !== null ? [null, input, output] : null
   const cost = /\$(\d+(?:\.\d+)?)/.exec(line)
   return {
     model,
@@ -115,15 +127,22 @@ export function parseUsage(text) {
   }
 }
 
+// Run Tirion by absolute path with a fixed PATH so a writable directory on the caller's PATH can't shadow it.
+const TIRION_DIRS = [join(homedir(), '.local', 'bin'), '/opt/homebrew/bin', '/usr/local/bin']
+const FIXED_PATH = [...TIRION_DIRS, '/usr/bin', '/bin', '/usr/sbin', '/sbin'].join(':')
+export function tirionBinary(dirs = TIRION_DIRS) {
+  return dirs.map(dir => join(dir, 'tirion')).find(file => existsSync(file)) ?? join(dirs[0], 'tirion')
+}
+
 async function defaultRun(prompt, route, { timeoutMs, maxBuffer }) {
   const cwd = await mkdtemp(join(tmpdir(), 'tnm-tirion-'))
   try {
-    const { PATH, HOME, USER, LOGNAME } = process.env
+    const { HOME, USER, LOGNAME } = process.env
     return await new Promise(resolve => {
-      execFile('tirion', [
+      execFile(tirionBinary(), [
         '--prompt', prompt, '--deny-tool', '*', '--no-subagents',
         '--prompt-permission-mode', 'fail-on-ask', '--ephemeral', ...route.args
-      ], { cwd, env: { PATH, HOME, USER, LOGNAME, TMPDIR: cwd, ...route.env }, timeout: timeoutMs, killSignal: 'SIGKILL', maxBuffer },
+      ], { cwd, env: { PATH: FIXED_PATH, HOME, USER, LOGNAME, TMPDIR: cwd, ...route.env }, timeout: timeoutMs, killSignal: 'SIGKILL', maxBuffer },
       (error, stdout, stderr) => resolve({ stdout: String(stdout ?? ''), stderr: String(stderr ?? ''), killed: Boolean(error?.killed), code: error ? (error.code ?? 1) : 0 }))
     })
   } finally {

@@ -125,7 +125,10 @@ function readSlice(path, limit, fromEnd = false) {
     }
     let view = bytes.subarray(0, offset)
     if (start > 0) view = view.subarray(view.indexOf(10) + 1 || view.length)
-    const text = new TextDecoder('utf8', { ignoreBOM: true }).decode(view).replace(/�+$/, '')
+    const text0 = new TextDecoder('utf8', { ignoreBOM: true }).decode(view)
+    let end = text0.length
+    while (end > 0 && text0[end - 1] === '\uFFFD') end--
+    const text = text0.slice(0, end)
     return { text, truncated: info.size > limit }
   } catch {
     return null

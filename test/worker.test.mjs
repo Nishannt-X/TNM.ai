@@ -109,3 +109,9 @@ test('pricing scout and repair route through ask', async () => {
     configureRouter({ routes: [{ id: 'tirion-claude-sonnet', env: { TIRION_BUILD_PROVIDER_PROFILE: 'claude_code' }, args: ['--build-base-model', 'claude-sonnet-5-5'] }], stateFile: '', now: () => Date.now() })
   }
 })
+
+test('tirionBinary resolves an absolute path', async () => {
+  const { tirionBinary } = await import('../src/worker.mjs')
+  assert.equal(tirionBinary(['/nonexistent-tnm']), '/nonexistent-tnm/tirion')
+  assert.equal(tirionBinary(['/nonexistent-tnm', '/usr/bin']).startsWith('/'), true)
+})
