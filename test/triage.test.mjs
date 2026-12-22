@@ -126,13 +126,15 @@ test('runTriageCycle blocks stale scans and appeals failed verification via Omeg
       },
       verify: async ({ candidate }) => candidate.includes('999')
         ? { ok: false, stage: 'tests', output: 'expected 2' }
-        : { ok: true, stage: 'tests', output: 'passed' }
+        : { ok: true, stage: 'tests', output: 'passed' },
+      review: async () => '{"verdict":"approve","risk":"low","notes":"minimal"}'
     }
   })
   assert.equal(freshRes.processed, 1)
   assert.equal(repairCalls, 2)
   assert.match(feedbacks[1], /expected 2/)
   assert.equal(freshRes.items[0].status, 'pending_approval')
+  assert.deepEqual(freshRes.items[0].review, { verdict: 'approve', risk: 'low', notes: 'minimal' })
   assert.match(readFileSync(join(dir, 'morning-report.md'), 'utf8'), /Ready for approval: \*\*1\*\*/)
 
   // Resume cycle skips already-queued issue cleanly
@@ -187,7 +189,7 @@ test('console exposes triage queue and saves local approval decisions', async t 
   assert.equal(after.queue[0].decision.status, 'approved')
 })
 
-test('runTriageCycle records held items when a worker throws and handles missing files', async t => {
+test('runTriageCycle defers rate-limited worker failures and handles missing files', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'tnm-triage-err-'))
   const repoDir = mkdtempSync(join(tmpdir(), 'tnm-src-err-'))
   t.after(() => {
@@ -212,8 +214,9 @@ test('runTriageCycle records held items when a worker throws and handles missing
     }
   })
   assert.equal(res.processed, 1)
-  assert.equal(res.items[0].status, 'held')
-  assert.match(readFileSync(join(dir, 'morning-report.md'), 'utf8'), /Held: \*\*1\*\*/)
+  assert.equal(res.items[0].status, 'deferred')
+  assert.equal(res.items[0].attempts, 1)
+  assert.match(readFileSync(join(dir, 'morning-report.md'), 'utf8'), /Deferred: \*\*1\*\*/)
 })
 
 test('verifyCandidate defaultTestRunner executes isolated node tests', async t => {

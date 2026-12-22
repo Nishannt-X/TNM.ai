@@ -1,8 +1,46 @@
-# TNM.ai · Counterexample
+# TNM.ai · Night Shift
 
-**Would this refactor make a customer pay $5 more?** A green unit test can miss a one-cent change at a free-shipping threshold. Counterexample asks Tirion to simplify a shipping rule, finds the first basket priced differently, and gives Tirion that exact basket for one repair attempt.
+**A crew of five AI agents that works your codebase overnight, proves every change, and hands you a morning queue of verified drafts. It never pushes or merges.**
 
-This standalone [Night Shift](https://www.wemakedevs.org/hackathons/nightshift) project uses a personal sample app. The original TNM on-call prototype inspired the approval boundary. No AWS, voice service, Python, Omega Cloud account or production credentials are needed.
+Built for the WeMakeDevs [Night Shift](https://www.wemakedevs.org/hackathons/nightshift) hackathon with **Tirion** (coding agent), **Future AGI Omega** (durable workflows) and **SonarQube Cloud** (quality gate).
+
+![Night Shift event flow](docs/night-shift-flow.svg)
+
+## The crew
+
+| Agent | Job | How it proves its work |
+|---|---|---|
+| **Scout** | Fetches `origin/main` and exports a snapshot of the exact commit SonarQube analyzed | If SonarQube's analyzed revision ≠ `main`, the scan is marked stale and no edits happen |
+| **Sentinel** | Runs the full test suite whenever `main` moves | Logs pass/fail counts per commit |
+| **Sonar Fixer** | Takes the highest-priority open SonarQube issue. Tirion writes the fix, then a **second Tirion pass reviews the diff adversarially** | The fix must pass syntax checks, a 40-changed-line limit and the full test suite in an isolated copy, then get reviewer approval. On a failure or a reviewer objection, Omega sends it back for one appeal and verifies it again |
+| **Mutation Hunter** | Maps coverage gaps, then Tirion writes new tests for the weakest file | **Every AI-written test must catch deliberately planted bugs.** TNM plants up to 12 mutants (`<`→`<=`, `&&`→`\|\|`, …) and keeps the test only if at least 50% of them make it fail. Tests are also scanned for unsafe APIs first |
+| **Counterexample Patrol** | Tirion refactors the shipping-price rule once, then the patrol audits it every tick | 128 contract baskets, then 73 batches × 8,400 baskets (613,200 comparisons). A one-cent mismatch holds the release |
+
+The **Night Shift supervisor** (`src/night-shift.mjs`) runs every lane inside Omega workflows with sync checkpoints. It ticks every 5 minutes, logs a heartbeat every 60 seconds, alternates the model-heavy lanes to spread Tirion usage, and rewrites `morning-report.md`, `morning-digest.txt` and `crew.json` every minute.
+
+**Tirion router** (`src/worker.mjs`): every model request goes through Tirion in a tool-denied, ephemeral session, currently on Claude Sonnet 5.5. Failures are classified as quota, rate limit, timeout, empty or failed. Exhausted routes are parked until their reset time, and the park survives restarts. Affected items are **deferred with backoff, not dropped**. Our first overnight run failed exactly here: the ChatGPT allowance ran out and every issue was silently marked done. This router is the fix.
+
+## Run the six-hour shift
+
+```sh
+npm ci --ignore-scripts
+tirion auth login --setup          # Tirion signed in (Claude Code profile works)
+caffeinate -dimsu scripts/night-shift.sh tonight
+```
+
+`scripts/night-shift.sh` is a watchdog: if the supervisor crashes or is killed, it restarts in 5 seconds, and Omega resumes every in-flight workflow from its last checkpoint. Re-running the same name always resumes. Flags: `--hours 6 --tick-ms 300000 --heartbeat-ms 60000 --no-patrol`.
+
+Outputs in `runs/<name>/`: `night-shift.log` / `.jsonl` (timestamped events), `morning-report.md` (wins **and** what went wrong), `morning-digest.txt` (Slack-ready), `queue.json` + `tests-queue.json` (drafts), `drafts/*.patch`, `crew.json` (live snapshot for the console). Check the evidence with `node src/evidence.mjs runs/<name>/night-shift.jsonl` (Node 24). It flags any silence longer than 6 minutes, a span under six hours, or a missing end record.
+
+### Pull the plug
+
+```sh
+scripts/night-shift.sh plug-test --hours 0.1 --tick-ms 60000
+kill -9 $(pgrep -f "night-shift.mjs plug-test")   # mid Tirion call
+grep -E "resume|watchdog" runs/plug-test/night-shift.log runs/plug-test/watchdog.log
+```
+
+Verified result: `watchdog restart {"exit":137}` → `shift resume {"gapMs":7015,"lastEvent":"appeal revising"}` → `omega resume {"next":["appeal"]}`. The repair, isolated verification and review were not re-run.
 
 ## Open the web console
 
@@ -92,7 +130,7 @@ node src/triage-shift.mjs triage-dec22 --hours 6 --interval-ms 300000 --max-issu
 
 ## Boundaries and attribution
 
-Tirion wrote the GitHub adapter, the console API and its initial tests, the shipping app, proof interpreter, worker adapter, shift runner, overnight audit and associated tests. **Additional AI tools used besides Tirion:** Codex (initial UI, Omega orchestration, Sonar integration, reporting, CI, and verification) and Antigravity / Gemini (live SonarQube triage engine, isolated verification, morning review queue, coverage fixes, and documentation). Omega Core 1.9.0 runs the workflow through AgentWorkflowRunner, registered model providers, tools, checkpoint resume and a file journal. The provider adapter invokes Tirion directly. See [Omega cookbook 39](https://github.com/future-agi/omega/tree/main/examples/cookbook/39-crash-safe-workflow).
+Tirion wrote the GitHub adapter, the console API and its initial tests, the shipping app, proof interpreter, worker adapter, shift runner, overnight audit and associated tests. **Additional AI tools used besides Tirion:** Codex (initial UI, Omega orchestration, Sonar integration, reporting, CI, and verification), Antigravity / Gemini (first SonarQube triage engine, isolated verification, morning review queue, coverage fixes, and documentation) and Claude Code / Claude Opus (Night Shift supervisor, Tirion router, reviewer agent, Mutation Hunter, watchdog, crew console view, architecture diagram and tests). At runtime, every agent request goes through Tirion. Omega Core 1.9.0 runs the workflow through AgentWorkflowRunner, registered model providers, tools, checkpoint resume and a file journal. The provider adapter invokes Tirion directly. See [Omega cookbook 39](https://github.com/future-agi/omega/tree/main/examples/cookbook/39-crash-safe-workflow).
 
 The verifier interprets a restricted expression grammar and rejects unsupported constructs, including calls and mutations. It checks equivalence on finite sets. It cannot establish that the original policy was correct or prove equivalence for arbitrary JavaScript. A separate shipping policy test checks the published sample. See [the demo plan](docs/demo.md).
 

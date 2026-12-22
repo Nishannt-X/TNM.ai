@@ -1,9 +1,12 @@
 import { renderToolStatus } from './tool-status.js'
 import { landscape } from './sky.js'
+import { renderCrewPage, renderQueue, tickCrew, h } from './crew-view.js'
+import { pickCrew, queueView } from './crew-format.js'
 const $ = s => document.querySelector(s)
 const main = $('#main'), dialog = $('dialog')
 const esc = v => String(v ?? '').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'",'&#39;')
 const paths = {
+  crew:'M21 13A9 9 0 0 1 11 3a9 9 0 1 0 10 10',
   overview:'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
   runs:'M3 12h4l3-9 4 18 3-9h4',
   contracts:'M12 2 3.5 5.5v6Q4 18 12 22q8-4 8.5-10.5v-6z M8 12l3 3 5-6',
@@ -22,7 +25,7 @@ const paths = {
   external:'M6 18 18 6M7 6h11v11'
 }
 const icon = (k,size=17) => '<svg aria-hidden="true" width="'+size+'" height="'+size+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="'+paths[k]+'"/></svg>'
-const labels = {overview:'Overview',runs:'Runs',contracts:'Sleep contracts',reports:'Reports',branch:'Tools'}
+const labels = {crew:'Night Shift',overview:'Overview',runs:'Runs',contracts:'Sleep contracts',reports:'Reports',branch:'Tools'}
 const modes = {demo:'Scripted demo',live:'Live repair',patrol:'Night patrol',night:'Sonar watch',triage:'Sonar triage'}
 const num = v => Number(v).toLocaleString('en-US')
 const shortId = id => id.startsWith('web-') ? id.slice(0,12) : id
@@ -42,7 +45,7 @@ function status(r) {
   return 'Running'
 }
 const stateTag = r => tag(status(r),({'Running':'green','Approved':'green','Held':'red','Rejected':'red','Needs review':'amber'})[status(r)])
-let db={runs:[],queue:[]}, page, run, lastData='', filter='all', busy=false, waiting='', toastTimer
+let db={runs:[],queue:[],crews:[]}, page, run, lastData='', filter='all', busy=false, waiting='', toastTimer
 const art=document.createElement('canvas')
 landscape(art)
 function theme(light) {
@@ -146,19 +149,10 @@ function contractCard() {
 function queueCard() {
   const pending=(db.queue??[]).filter(q=>q.status==='pending_approval' && !q.decision)
   if(!(db.queue??[]).length)return ''
-  return '<section class="panel contract"><div class="panelHead"><h2>'+icon('reports',19)+'Review queue</h2>'+tag(pending.length+' pending',pending.length?'amber':'green')+'</div><p>'+num(db.queue.length)+' SonarQube draft repair(s) staged locally for approval.</p>'+link('reports','Open morning queue '+icon('arrow',15),'text')+'</section>'
-}
-function queueSection() {
-  const items=db.queue??[]
-  if(!items.length)return ''
-  return '<section class="panel list"><div class="panelHead"><h2>Morning review queue</h2>'+tag(items.filter(q=>q.status==='pending_approval'&&!q.decision).length+' pending','amber')+'</div>'+
-    items.map((q,idx)=>'<div class="listRow"><span class="eventIcon '+(q.status==='pending_approval'?'peach':'red')+'">'+icon(q.status==='pending_approval'?'code':'contracts')+'</span><span class="name">'+esc(q.issue.rule)+' · '+esc(q.issue.file)+':'+esc(q.issue.line??'?')+'<small>'+esc(q.issue.severity)+' · '+esc(q.verification.ok?'verified':'held')+' · '+esc(q.issue.message)+'</small></span>'+
-      (q.decision?tag(q.decision.status==='approved'?'Approved':'Rejected',q.decision.status==='approved'?'green':'red'):tag(q.status==='pending_approval'?'Pending':'Held',q.status==='pending_approval'?'amber':'red'))+
-      (q.patch?'<button class="button" data-do="qdiff'+idx+'">Patch</button>':'')+
-      (q.status==='pending_approval'?'<button class="button" data-do="qapp'+idx+'">Approve</button><button class="button" data-do="qrej'+idx+'">Reject</button>':'')+'</div>').join('')+'</section>'
+  return '<section class="panel contract"><div class="panelHead"><h2>'+icon('reports',19)+'Review queue</h2>'+tag(pending.length+' pending',pending.length?'amber':'green')+'</div><p>'+num(db.queue.length)+' verified draft(s) from the night crew, staged locally for approval.</p>'+link('reports','Open morning queue '+icon('arrow',15),'text')+'</section>'
 }
 function runList(reports) {
-  return header(reports?'Reports':'Runs',launch())+(reports?queueSection():'')+'<section class="panel list">'+
+  return header(reports?'Reports':'Runs',launch())+(reports&&db.queue?.length?'<div id="queueMount"></div>':'')+'<section class="panel list">'+
     db.runs.map(r=>link((reports?'reports/':'runs/')+r.id,'<span class="eventIcon violet">'+icon(reports?'reports':'runs')+'</span><span class="name">'+modes[r.mode]+'<small>'+esc(shortId(r.id))+'</small></span><time>'+date(r.started)+' · '+stamp(r.started)+'</time>'+stateTag(r)+icon('right'),'listRow')).join('')+'</section>'
 }
 function review(r) {
@@ -207,16 +201,25 @@ function contracts() {
 }
 function render() {
   const [rawRoute,rawId]=location.hash.slice(1).split('/')
-  const route=rawRoute==='tools'?'branch':rawRoute
+  const route=rawRoute==='tools'?'branch':!rawRoute && db.crews?.length?'crew':rawRoute
   const id=route==='overview'?null:rawId
   page=Object.hasOwn(labels,route)?route:'overview'
   $('nav').innerHTML=Object.entries(labels).map(([k,v])=>'<a href="'+esc('#'+(k==='branch'?'tools':k))+'" '+(page===k?'aria-current="page"':'')+'>'+icon(k,16)+v+'</a>').join('')
   run=id?db.runs.find(r=>r.id===id):db.runs.find(r=>status(r)==='Running')??db.runs[0]
   document.title=labels[page]+' · TNM.ai'
   if(page==='branch'){toolsPage().catch(()=>{$('#offline').hidden=false});return}
+  if(page==='crew'){
+    const view=renderCrewPage(document,{crews:db.crews??[],id:rawId,queue:db.queue??[],now:Date.now()})
+    main.replaceChildren(view)
+    view.querySelector('.scene')?.append(art)
+    return
+  }
   if(page==='contracts')main.innerHTML=contracts()
   else if(!run)main.innerHTML=header(labels[page],launch())+'<section class="panel detail"><h2>'+(id?'Run unavailable':'Start your first shift')+'</h2><p>Launch a scripted demo to see Omega reject a faulty patch and verify its replacement.</p>'+link('runs','View all runs','button')+'</section>'
-  else if(page!=='overview' && !id)main.innerHTML=runList(page==='reports')
+  else if(page!=='overview' && !id){
+    main.innerHTML=runList(page==='reports')
+    $('#queueMount')?.replaceWith(renderQueue(document,db.queue))
+  }
   else if(page==='reports')main.innerHTML=report(run)
   else {
     const overview=page==='overview'
@@ -267,9 +270,18 @@ document.addEventListener('click',e=>{
   if(a==='log')saveFile('events.jsonl',run.events.map(e=>JSON.stringify(e)).join('\n'))
   if(a==='patch')saveFile('review.patch',run.patch)
   if(a==='report')saveFile('report.md',run.report)
+  if(a==='crewreport'||a==='copydigest'){
+    const c=pickCrew(db.crews,location.hash.split('/')[1])
+    if(c && a==='crewreport')download(c.id+'-morning-report.md',c.report??'')
+    if(c && a==='copydigest')navigator.clipboard.writeText(c.digest??'').then(()=>notify('Digest copied'),()=>notify('Copy failed. Select the text instead.'))
+  }
   if(a.startsWith('qdiff')) {
     const item=(db.queue??[])[Number(a.slice(5))]
-    if(item)modal(item.issue.rule+' · '+item.issue.file,'<p>'+esc(item.issue.message)+'</p><pre class="new">'+esc(item.patch)+'</pre><p>Local draft only. Nothing is pushed or merged automatically.</p>')
+    if(item){
+      const view=queueView(item)
+      modal(view.title,'')
+      dialog.querySelector('#error').before(h(document,'p',{text:view.subtitle}),h(document,'pre',{class:'new',text:item.patch}),h(document,'p',{text:'Local draft only. Nothing is pushed or merged automatically.'}))
+    }
   }
   if(a.startsWith('qapp')||a.startsWith('qrej')) {
     const status=a.startsWith('qapp')?'approved':'rejected'
@@ -327,7 +339,10 @@ async function sync(){
   finally{loading=false}
 }
 window.onhashchange=()=>{filter=location.hash.startsWith('#runs/')?'allEvents':'all';dialog.close();render();window.scrollTo(0,0)}
-setInterval(()=>{if($('#timer') && status(run)==='Running')$('#timer').textContent=elapsed(Date.now()-run.started)},1000)
+setInterval(()=>{
+  if(page==='crew')tickCrew(main,pickCrew(db.crews,location.hash.split('/')[1]),Date.now())
+  else if($('#timer') && status(run)==='Running')$('#timer').textContent=elapsed(Date.now()-run.started)
+},1000)
 setInterval(sync,3000)
 queueMicrotask(sync)
 
