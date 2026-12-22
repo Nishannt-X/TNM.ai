@@ -198,7 +198,7 @@ export async function defaultRun(prompt, route, { timeoutMs, maxBuffer, agent = 
 
 // The lines of a failed run that say why, without the list of tool calls.
 export function failureText({ stderr = '', stdout = '' }) {
-  const lines = `${stdout}\n${stderr}`.split('\n').filter(line => /^(?:error|warning|permission|tirion: failed)|denied|not allowed/i.test(line.trim()))
+  const lines = `${stdout}\n${stderr}`.split('\n').filter(line => /(?:^(?:error|warning|permission|tirion: failed))|(?:denied|not allowed)/i.test(line.trim()))
   return lines.slice(-4).join(' | ').slice(0, 500)
 }
 

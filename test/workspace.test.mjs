@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { applyToCopy, createWorkspace, openIntegration, readPatch } from '../src/workspace.mjs'
@@ -180,4 +180,21 @@ test('integration applies a workspace patch, resets and pushes', async t => {
   assert.equal(existsSync(join(integration.dir, 'shop', 'junk.mjs')), false)
   assert.equal(existsSync(join(integration.dir, 'shop', 'new.mjs')), false)
   assert.equal(git(integration.dir, 'status', '--porcelain'), '')
+})
+
+test('a patch applies even when the cached timestamps of the branch are stale', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'tnm-stale-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const repo = join(root, 'repo')
+  mkdirSync(join(repo, 'shop'), { recursive: true })
+  writeFileSync(join(repo, 'shop/a.mjs'), 'export const a = 1\n')
+  git(repo, 'init', '-q', '-b', 'main')
+  git(repo, 'add', '-A')
+  git(repo, 'commit', '-qm', 'base')
+  const branch = await openIntegration({ repoDir: repo, dir: join(root, 'night'), branch: 'night/x', baseRef: 'main' })
+  const file = join(branch.dir, 'shop/a.mjs')
+  writeFileSync(file, 'export const a = 1\n')
+  utimesSync(file, new Date(0), new Date(0))
+  await branch.apply('--- a/shop/a.mjs\n+++ b/shop/a.mjs\n@@ -1 +1 @@\n-export const a = 1\n+export const a = 2\n')
+  assert.match(String(await branch.commit('change')), /^[0-9a-f]{40}$/)
 })

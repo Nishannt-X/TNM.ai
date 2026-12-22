@@ -68,7 +68,7 @@ function feature({ history, backlog }) {
 }
 
 function bughunt({ history, hashes, backlog }) {
-  const module = Object.keys(hashes).sort().map(m => [m, `hunt:${m}:${hashes[m]}`])
+  const module = Object.keys(hashes).sort((a, b) => a.localeCompare(b)).map(m => [m, `hunt:${m}:${hashes[m]}`])
     .filter(([, key]) => open(history, key))
     .sort((a, b) => huntsOf(history, a[0]) - huntsOf(history, b[0]))[0]
   return module ? make(history, 'bughunt', module[1], {
@@ -90,7 +90,7 @@ function sonar({ history, sonarIssues, sonarFresh, hashes }) {
   const rank = issue => (SEVERITY.indexOf(issue.severity) + 6) % 6
   const groups = [...files].map(([file, issues]) => {
     const picked = issues.toSorted((a, b) => rank(a) - rank(b) || a.line - b.line).slice(0, MAX_FINDINGS)
-    return { file, picked, key: `sonar:${file}:${picked.map(i => i.key).sort().join(',')}` }
+    return { file, picked, key: `sonar:${file}:${picked.map(i => i.key).sort((a, b) => a.localeCompare(b)).join(',')}` }
   }).filter(group => open(history, group.key))
   const group = groups.sort((a, b) => rank(a.picked[0]) - rank(b.picked[0]) || b.picked.length - a.picked.length || a.file.localeCompare(b.file))[0]
   return group ? make(history, 'sonar', group.key, {

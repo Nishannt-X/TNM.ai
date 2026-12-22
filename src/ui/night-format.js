@@ -107,7 +107,7 @@ export function counts(crew) {
 // "work2" is the second round of work, "check1" the first round of checks, "review3" the third review.
 export function stepOf(step) {
   const phase = ['work', 'check', 'review'].find(name => typeof step === 'string' && step.startsWith(name))
-  const round = phase ? Number(step.slice(phase.length)) : NaN
+  const round = phase ? Number(step.slice(phase.length)) : Number.NaN
   return phase && Number.isInteger(round) && round >= 1 && round <= STEPS ? { phase, round } : null
 }
 
@@ -280,7 +280,7 @@ export function sentBack(crew) {
 
 function phaseOf(event) {
   const phase = ['work', 'check', 'review'].find(name => event.startsWith(name))
-  const round = phase ? Number(event.slice(phase.length)) : NaN
+  const round = phase ? Number(event.slice(phase.length)) : Number.NaN
   return phase && event.length === phase.length + 1 && round >= 1 && round <= STEPS ? { phase, round } : null
 }
 

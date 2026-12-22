@@ -7,6 +7,7 @@ import { basename, dirname, join, resolve, sep } from 'node:path'
 // Everything here shells out to git in directories the caller names; nothing touches the caller's repo
 // beyond the worktree it was asked to open.
 
+const GIT = ['/usr/bin/git', '/opt/homebrew/bin/git', '/usr/local/bin/git'].find(file => existsSync(file)) ?? '/usr/bin/git'
 const GIT_ENV = { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', LC_ALL: 'C' }
 const FALLBACK_IDENTITY = ['-c', 'user.name=Omega Crew', '-c', 'user.email=crew@omega.local']
 const WORKSPACE_PACKAGE = { name: 'shop-workspace', private: true, type: 'module', scripts: { test: 'node --test test/shop-*.test.mjs' } }
@@ -20,7 +21,7 @@ const STATUS_NAMES = { A: 'added', M: 'modified', D: 'deleted', T: 'modified', U
  */
 export function git(args, { cwd, input }) {
   return new Promise((resolvePromise, reject) => {
-    const child = execFile('git', ['-c', 'core.quotepath=false', ...args], { cwd, env: GIT_ENV, maxBuffer: 64 << 20 }, (error, stdout, stderr) => {
+    const child = execFile(GIT, ['-c', 'core.quotepath=false', ...args], { cwd, env: GIT_ENV, maxBuffer: 64 << 20 }, (error, stdout, stderr) => {
       if (error) reject(new Error(`git ${args[0]} failed: ${String(stderr || error.message).trim().slice(0, 600)}`))
       else resolvePromise(String(stdout))
     })
@@ -75,7 +76,8 @@ export async function openIntegration({ repoDir, dir, branch, baseRef = 'HEAD' }
     },
     async apply(patch) {
       if (!String(patch ?? '').trim()) return
-      await git(['apply', '--whitespace=nowarn', '--index', '-'], { cwd: dir, input: patch })
+      // Without --index: git would refuse a good patch when only the cached timestamps are stale. commit() stages everything.
+      await git(['apply', '--whitespace=nowarn', '-'], { cwd: dir, input: patch })
     },
     async reset(sha) {
       await git(['reset', '--hard', '-q', sha], { cwd: dir })
