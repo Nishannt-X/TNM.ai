@@ -302,3 +302,90 @@ h2{font-size:16px}.button,.primary{padding-inline:12px}.listRow{gap:8px}.listRow
 @media(prefers-reduced-motion:reduce){
 *,*:before,*:after{animation:none!important;transition:none!important}
 }
+/* Night crew, version 2 */
+.cyan{color:#5fd3e6}.lime{color:#b6dc6a}
+[data-theme=light] .cyan{color:#0b7a8c}[data-theme=light] .lime{color:#4d7a07}
+.tone-violet{--tone:#b9a0ff}.tone-blue{--tone:#80afff}.tone-rose{--tone:#ff8fb8}.tone-gold{--tone:#ffd27a}
+.tone-peach{--tone:#ffa976}.tone-mint{--tone:#67d7b8}.tone-cyan{--tone:#5fd3e6}.tone-lime{--tone:#b6dc6a}
+[data-theme=light] .tone-violet{--tone:#6745ae}[data-theme=light] .tone-blue{--tone:#2b63b9}[data-theme=light] .tone-rose{--tone:#b4306a}
+[data-theme=light] .tone-gold{--tone:#8a5a00}[data-theme=light] .tone-peach{--tone:#a9470e}[data-theme=light] .tone-mint{--tone:#077d64}
+[data-theme=light] .tone-cyan{--tone:#0b7a8c}[data-theme=light] .tone-lime{--tone:#4d7a07}
+.nightPage,.nightMorning{min-width:0}
+.nightPage .tag,.nightMorning .tag{font-size:12px}
+.nightPage .chip,.nightMorning .chip,.nightCard .state{font-size:12px}
+.nightPage time{font-size:12px}
+.nightHero .nowLine{font-size:clamp(17px,2vw,22px);line-height:1.45;color:#fff;max-width:780px;margin:0 0 20px}
+.nightHero .prLink{margin-top:4px}
+.nightStrip{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:12px}
+.bn{padding:16px;border-radius:14px;background:var(--panel);border:1px solid var(--line);border-top:3px solid var(--line);min-width:0}
+.bn small{margin:0 0 8px;font-size:13px;line-height:1.3;color:var(--dim)}
+.bnValues{display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 8px;font-variant-numeric:tabular-nums}
+.bn .from{font-size:18px;color:var(--muted)}
+.bn .arrow{font-size:16px;color:var(--muted)}
+.bn .to{font-size:clamp(24px,2.6vw,32px);line-height:1.1;letter-spacing:-.8px;font-weight:600}
+.bn.better{border-top-color:var(--good)}.bn.better .to{color:var(--good)}
+.bn.worse{border-top-color:var(--bad)}.bn.worse .to{color:var(--bad)}
+.bn.unknown .to,.bn.unknown .from{color:var(--muted)}
+.nightAgents{list-style:none;margin:0;padding:0 24px 22px;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px}
+.nightCard{position:relative;display:flex;flex-direction:column;gap:4px;padding:16px;border:1px solid var(--line);border-radius:14px;background:color-mix(in srgb,var(--bg) 55%,var(--panel));min-width:0;transition:border-color .3s,box-shadow .3s}
+.nightCard h3{margin:8px 0 0;font-size:16px;letter-spacing:-.2px}
+.nightCard .role{margin:0;font-size:13px;line-height:1.45;min-height:38px}
+.nightMetric{display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 8px;margin-top:6px}
+.nightMetric strong{font-size:clamp(30px,3.2vw,40px);line-height:1;font-weight:600;letter-spacing:-1.2px;font-variant-numeric:tabular-nums}
+.nightMetric span{font-size:13px;color:var(--dim)}
+.nightCard .doing{font-size:12px;line-height:1.4;color:var(--good);overflow-wrap:anywhere}
+.nightCard .tally{margin:6px 0 0;font:12px/1.4 var(--mono);color:var(--dim)}
+.nightCard.is-working{border-color:color-mix(in srgb,var(--good) 65%,var(--line));box-shadow:0 0 0 1px color-mix(in srgb,var(--good) 25%,transparent),0 12px 40px -12px color-mix(in srgb,var(--good) 55%,transparent);animation:glow 2.4s ease-in-out infinite}
+.nightCard.is-working .bot{animation:bob 1.6s ease-in-out infinite}
+.nightCard.is-idle .bot{opacity:.75}
+.state.s-idle{color:var(--muted)}
+.nightCols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:22px;align-items:start}
+.nightPanel{min-width:0}
+.nightItems,.bugList,.sentList{list-style:none;margin:0;padding:0}
+.nightItem,.sentRow{padding:16px 24px 16px 20px;border-top:1px solid var(--line);border-left:4px solid var(--tone,var(--accent));overflow-wrap:anywhere}
+.itemTop{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px}
+.itemTitle{font-size:15px;font-weight:600;letter-spacing:-.2px;min-width:0}
+.itemSummary{margin:6px 0 0;font-size:14px;line-height:1.5}
+.itemProof{margin:6px 0 0;font-size:13px;line-height:1.5;color:var(--dim)}
+.itemProof b{color:var(--good);font-weight:600}
+.itemFoot{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;margin-top:10px}
+.commit{font:13px var(--mono);color:var(--accent);padding:3px 8px;border-radius:7px;background:color-mix(in srgb,var(--accent) 10%,transparent)}
+a.commit:hover{text-decoration:underline}
+.itemFoot .button{height:34px;padding:0 14px}
+.moreItems summary,.sentDetails summary{cursor:pointer;padding:14px 24px;font-size:14px;font-weight:550;border-top:1px solid var(--line)}
+.bugRow{padding:16px 24px;border-top:1px solid var(--line);overflow-wrap:anywhere}
+.bugTop{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px}
+.bugPair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:10px 0 6px}
+.bugPair>div{padding:10px 12px;border-radius:10px;background:var(--bg);border:1px solid var(--line);min-width:0}
+.bugPair small{margin:0 0 3px;font-size:12px}
+.bugPair span{display:block;font-size:13px;line-height:1.45}
+.bugPair .exp{border-left:3px solid var(--good)}.bugPair .act{border-left:3px solid var(--bad)}
+.bugMeta{font-size:12px;color:var(--muted)}
+.nightFeed{max-height:520px}
+.nightSent .empty,.nightBugs .empty,.nightAccepted .empty,.nightFeedPanel .empty{padding:0 24px 20px;margin:0}
+.nightMorning .nightItem{padding:14px 12px 14px 16px}
+.deliverGroup{margin:6px 0 20px}
+.groupHead{display:flex;align-items:center;gap:12px;margin-bottom:6px}
+.groupHead h3{margin:0;flex:1}
+.bugSummary{margin:6px 0 10px}
+.nightMorning .bugRow,.nightMorning .sentRow{padding-inline:0}
+.nightCtaBox{display:grid;justify-items:center;gap:6px;padding:20px 0 8px;text-align:center}
+.nightCta{height:56px;width:min(100%,440px);font-size:17px;border-radius:12px;white-space:normal;text-align:center}
+.nightCta.off{opacity:.55;cursor:default}
+.ctaNote{margin:4px 0 0;font-size:13px}
+@media(max-width:1080px){.nightStrip{grid-template-columns:repeat(3,minmax(0,1fr))}.nightAgents{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:960px){.nightCols{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:760px){
+.nightAgents{padding:0 16px 18px;gap:12px}.nightItem,.sentRow,.bugRow{padding-inline:16px}
+.moreItems summary,.sentDetails summary{padding-inline:16px}
+.nightSent .empty,.nightBugs .empty,.nightAccepted .empty,.nightFeedPanel .empty{padding-inline:16px}
+.nightPage .tag,.nightMorning .tag{font-size:12px}.nightPage time{font-size:12px}
+}
+@media(max-width:520px){
+.nightStrip{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.bn{padding:12px}
+.bugPair{grid-template-columns:minmax(0,1fr)}
+.nightHero .heroText{padding:22px 18px}
+.nightMorning .nightItem{padding-inline:12px}
+.nightCta{height:auto;min-height:56px;padding:10px 16px}
+}
+@media(max-width:400px){.nightAgents{grid-template-columns:minmax(0,1fr)}}
