@@ -25,6 +25,7 @@ test('history shows one list with every column for each row, newest first', () =
   assert.equal(rows.length, 4)
   assert.deepEqual(rows.map(r => r.attributes.href), ['#crew/night2', '#crew/done2', '#runs/web-1234567890', '#crew/v1-night'])
   assert.deepEqual(rows.map(r => r.querySelector('.hStatusLabel').textContent), ['Running', 'Finished', 'Finished', 'Finished'])
+  assert.deepEqual(view.querySelectorAll('.hPlay').map(link => link.attributes.href), ['#replay/night2', '#replay/done2', '#replay/web-1234567890', '#replay/v1-night'])
   const first = rows[0]
   assert.equal(first.querySelector('.hName').textContent, 'Corner Shop night')
   assert.equal(first.querySelector('.hType').textContent, 'Night shift')

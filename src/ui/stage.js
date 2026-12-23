@@ -1,44 +1,62 @@
-// The workflow as a small isometric world: every agent stands on its own tile, and the job travels between them.
-// Builds SVG nodes only. Run data is never parsed as HTML.
+// The workflow as a small isometric world: every agent stands on its own tile, and the job travels between the rooms.
+// Builds SVG nodes only. Run data is never parsed as HTML. The replay page draws past nights with the same scene.
 import { robot } from './crew-view.js'
-import { activePath, agentBoard, agentInfo, changeJobs, heroInfo, plural, stepOf, trails } from './night-format.js'
+import { agentBoard, agentInfo, changeJobs, heroInfo, plural } from './night-format.js'
 
 const SVG = 'http://www.w3.org/2000/svg'
-export const SCENE = { width: 1430, height: 720 }
+export const SCENE = { width: 1500, height: 800 }
 const TILE = { w: 62, h: 31, depth: 14 }
 const SLAB = { w: 34, h: 17, depth: 6 }
 const SLAB_STEP = 8
 const MAX_SLABS = 12
 
-// Four islands, visited in order. Along and up are the half sizes in the floor's two directions.
+// The rooms. Along and up are the half sizes in the floor's two directions.
 export const ISLANDS = [
-  { id: 'plan', label: '1  Plan', at: [140, 490], along: 55, up: 55, labelAt: [92, 438, 'end'] },
-  { id: 'make', label: '2  Make', at: [520, 300], along: 230, up: 180, labelAt: [268, 182, 'end'] },
-  { id: 'check', label: '3  Check', at: [1012, 474], along: 55, up: 130, labelAt: [1000, 412, 'end'] },
-  { id: 'save', label: '4  Save', at: [1290, 336], along: 55, up: 55, labelAt: [1290, 202, 'middle'] }
+  { id: 'plan', label: '1  Plan', at: [110, 560], along: 55, up: 55, labelAt: [110, 458, 'middle'] },
+  { id: 'make', label: '2  Make', note: 'They help each other', at: [380, 425], along: 225, up: 55, labelAt: [92, 252, 'start'] },
+  { id: 'check', label: '3  Check', note: 'Nothing skips this room', at: [850, 191], along: 225, up: 55, labelAt: [566, 52, 'end'] },
+  { id: 'repair', label: 'Repair', at: [830, 540], along: 55, up: 55, labelAt: [738, 604, 'end'] },
+  { id: 'save', label: '4  Save', at: [1365, 448], along: 55, up: 55, labelAt: [1365, 322, 'middle'] },
+  { id: 'rules', label: 'Rules', at: [1117, 611], along: 55, up: 127, labelAt: [1262, 668, 'start'] }
 ]
 export const PLACES = {
-  scout: [140, 490],
-  builder: [472, 179], hunter: [617, 251], fixer: [762, 323],
-  sonar: [278, 277], mutation: [423, 349], keeper: [568, 421],
-  sentinel: [940, 510], reviewer: [1085, 438], branch: [1290, 336]
+  scout: [110, 560],
+  builder: [210, 340], mutation: [380, 425], sonar: [550, 510],
+  sentinel: [680, 106], hunter: [850, 191], reviewer: [1020, 276],
+  fixer: [830, 540], keeper: [1045, 647], you: [1190, 575], branch: [1365, 448]
 }
-const MAKERS = ['builder', 'hunter', 'fixer', 'keeper', 'sonar', 'mutation']
-// Where the bridges leave and reach an island.
-const GATES = { planOut: [195, 462], makeIn: [340, 390], makeOut: [750, 415], checkIn: [885, 483], backOut: [847, 502], backIn: [712, 434], checkOut: [1142, 410], saveIn: [1235, 364] }
-// Every arrow that is always on the floor. `on` names the stretch of the journey that lights it up.
+const ROOM = {
+  scout: 'plan', builder: 'make', mutation: 'make', sonar: 'make', sentinel: 'check', hunter: 'check', reviewer: 'check', fixer: 'repair', keeper: 'rules', you: 'rules', branch: 'save'
+}
+// The doors between two rooms, in walking order.
+const TO_MAKE = [[165, 533], [325, 452]]
+const TO_CHECK = [[435, 398], [795, 218]]
+const TO_REPAIR = [[772, 292], [772, 500]]
+const TO_RULES = [[885, 567], [990, 620]]
+const FROM_REPAIR = [[892, 500], [892, 302]]
+const WAYS = {
+  'plan-make': TO_MAKE, 'plan-check': [...TO_MAKE, ...TO_CHECK], 'plan-repair': [...TO_MAKE, ...TO_CHECK, ...TO_REPAIR],
+  'make-check': TO_CHECK, 'check-make': [[735, 290], [545, 385]], 'check-repair': TO_REPAIR, 'repair-check': FROM_REPAIR,
+  'repair-rules': TO_RULES, 'rules-check': [...TO_RULES.toReversed(), ...FROM_REPAIR], 'check-rules': [...TO_REPAIR, ...TO_RULES], 'check-save': [[1075, 303], [1310, 420]]
+}
+// Every arrow that is always on the floor.
 const ARROWS = [
-  { id: 'plan-make', from: GATES.planOut, to: GATES.makeIn, wide: true },
-  { id: 'make-check', from: GATES.makeOut, to: GATES.checkIn, wide: true },
-  { id: 'check-save', from: GATES.checkOut, to: GATES.saveIn, wide: true },
-  { id: 'sentinel-reviewer', from: [980, 490], to: [1043, 459] },
-  { id: 'hunter-fixer', from: [658, 271], to: [720, 302], tone: 'bug' },
-  { id: 'fixer-keeper', from: [722, 343], to: [610, 400], tone: 'bug', label: 'new rule', labelAt: [652, 366, 'end'] },
-  { id: 'sent-back', from: GATES.backOut, to: GATES.backIn, tone: 'back', label: 'sent back', labelAt: [764, 500, 'end'] },
-  { id: 'ask-hunter', from: [1050, 392], to: [700, 217], tone: 'ask', label: 'asks for help', labelAt: [905, 300, 'start'] }
+  { id: 'plan-make', from: TO_MAKE[0], to: TO_MAKE[1], wide: true },
+  { id: 'make-check', from: TO_CHECK[0], to: TO_CHECK[1], wide: true },
+  { id: 'check-save', from: [1075, 303], to: [1310, 420], wide: true },
+  { id: 'check-make', from: [735, 290], to: [545, 385], tone: 'back', label: 'sent back', labelAt: [664, 366, 'start'] },
+  { id: 'check-repair', from: TO_REPAIR[0], to: TO_REPAIR[1], tone: 'bug', label: 'real bug', labelAt: [752, 432, 'end'] },
+  { id: 'repair-check', from: FROM_REPAIR[0], to: FROM_REPAIR[1], tone: 'good', label: 'fixed, check it again', labelAt: [912, 408, 'start'] },
+  { id: 'repair-rules', from: TO_RULES[0], to: TO_RULES[1], tone: 'rule', label: 'new rule', labelAt: [952, 574, 'start'] },
+  { id: 'sentinel-hunter', from: [736, 134], to: [794, 163] },
+  { id: 'hunter-reviewer', from: [906, 219], to: [964, 248] },
+  { id: 'keeper-you', from: [1090, 624], to: [1146, 597], tone: 'rule' },
+  { id: 'builder-mutation', from: [274, 356], to: [330, 384] }, { id: 'mutation-builder', from: [316, 408], to: [260, 380] },
+  { id: 'mutation-sonar', from: [444, 441], to: [500, 469] }, { id: 'sonar-mutation', from: [486, 493], to: [430, 465] }
 ]
-// After every job the code is different, so Scout looks at everything again.
-const LOOP = [[1290, 420], [1290, 470], [1000, 660], [330, 660], [172, 540]]
+// After every job the code is different, and rules a person approved count from then on, so Scout looks again.
+const LOOP = [[1365, 540], [1365, 764], [110, 764], [110, 652]]
+const RULES_JOIN = [[1190, 672], [1190, 756]]
 
 export function s(doc, tag, props = {}, ...kids) {
   const node = doc.createElementNS(SVG, tag)
@@ -49,24 +67,22 @@ export function s(doc, tag, props = {}, ...kids) {
 
 const round = value => Math.round(value * 10) / 10
 const list = points => points.map(([x, y]) => round(x) + ',' + round(y)).join(' ')
-
 const line = points => 'M' + points.map(([x, y]) => round(x) + ' ' + round(y)).join(' L')
 
-// The aisle runs between the two rows of makers. A job walks along it and turns off beside its robot.
-const AISLE_ENTRY = [[412, 426], [592, 336]]
-const beside = id => {
-  const [x, y] = PLACES[id]
-  return ['builder', 'hunter', 'fixer'].includes(id) ? [x - 97, y + 49] : [x + 97, y - 49]
+// The way a job really travels: through the doors, never through empty space.
+export function journey(from, to) {
+  return line([PLACES[from], ...(WAYS[`${ROOM[from]}-${ROOM[to]}`] ?? []), PLACES[to]])
 }
 
-// The way a job really travels, over the bridges and never through empty space.
-export function journey(from, to) {
-  const [a, b] = [PLACES[from], PLACES[to]]
-  if (from === 'scout') return line([a, GATES.planOut, GATES.makeIn, ...AISLE_ENTRY, beside(to), b])
-  if (from === 'reviewer' && to !== 'branch') return line([a, PLACES.sentinel, GATES.backOut, GATES.backIn, beside(to), b])
-  if (to === 'sentinel') return line([a, beside(from), GATES.makeOut, GATES.checkIn, b])
-  if (to === 'branch') return line([a, GATES.checkOut, GATES.saveIn, b])
-  return line([a, b])
+// Which arrows on the floor belong to that stretch.
+export function litArrows(route) {
+  if (!route) return []
+  const [from, to] = route
+  if (from === 'you') return ['rules-join', 'loop']
+  const doors = ROOM[from] === ROOM[to] ? [from, to] : [ROOM[from], ROOM[to]]
+  const [a, b] = doors
+  const passes = { 'plan-check': ['plan-make', 'make-check'], 'plan-repair': ['plan-make', 'make-check', 'check-repair'], 'rules-check': ['repair-check'], 'check-rules': ['check-repair', 'repair-rules'] }
+  return passes[`${a}-${b}`] ?? [`${a}-${b}`]
 }
 
 function box(doc, [x, y], { w, h, depth }, cls) {
@@ -76,16 +92,16 @@ function box(doc, [x, y], { w, h, depth }, cls) {
     s(doc, 'polygon', { class: 'faceTop', points: list([[x, y - h], [x + w, y], [x, y + h], [x - w, y]]) }))
 }
 
-function island(doc, { id, label, at: [x, y], along, up, labelAt }) {
+function island(doc, { id, label, note, at: [x, y], along, up, labelAt }) {
   const corner = (a, b) => [x + a * along + b * up, y + a * along / 2 - b * up / 2]
   const [left, top, right, bottom] = [corner(-1, -1), corner(-1, 1), corner(1, 1), corner(1, -1)]
-  const depth = 20
-  const down = ([px, py]) => [px, py + depth]
+  const down = ([px, py]) => [px, py + 20]
+  const words = (cls, dy, text) => s(doc, 'text', { class: cls, x: labelAt[0], y: labelAt[1] + dy, 'text-anchor': labelAt[2] }, text)
   return s(doc, 'g', { class: 'island', 'data-island': id },
     s(doc, 'polygon', { class: 'faceLeft', points: list([left, bottom, down(bottom), down(left)]) }),
     s(doc, 'polygon', { class: 'faceRight', points: list([right, bottom, down(bottom), down(right)]) }),
     s(doc, 'polygon', { class: 'faceTop', points: list([top, right, bottom, left]) }),
-    s(doc, 'text', { class: 'islandLabel', x: labelAt[0], y: labelAt[1], 'text-anchor': labelAt[2] }, label))
+    words('islandLabel', 0, label), note ? words('islandNote', 21, note) : null)
 }
 
 // A strip of chevrons, so the direction shows even when nothing moves.
@@ -106,39 +122,21 @@ function arrow(doc, { id, from, to, wide, tone = '', label, labelAt }, active) {
     label ? s(doc, 'text', { class: 'arrowLabel', x: labelAt[0], y: labelAt[1], 'text-anchor': labelAt[2] }, label) : null)
 }
 
-function loop(doc, active) {
+function loop(doc, active, joins) {
   const legs = LOOP.slice(1).map((to, i) => arrow(doc, { id: 'loop-' + (i + 1), from: LOOP[i], to, tone: 'loop' }, active))
-  return s(doc, 'g', { class: 'loopBack' }, legs, s(doc, 'text', { class: 'arrowLabel', x: 665, y: 692, 'text-anchor': 'middle' }, 'the code has changed, so Scout looks at everything again'))
+  return s(doc, 'g', { class: 'loopBack' }, legs, arrow(doc, { id: 'rules-join', from: RULES_JOIN[0], to: RULES_JOIN[1], tone: 'rule' }, joins),
+    s(doc, 'text', { class: 'arrowLabel', x: 620, y: 748, 'text-anchor': 'middle' }, 'The code has changed and your rules count from now on, so Scout looks again'))
 }
 
-// Who the current job belongs to, also while the Reviewer or Sentinel has it.
-export function jobOwner(crew) {
-  const planned = (crew.timeline ?? []).findLast(event => event.role === 'scout' && event.event === 'planned')
-  const id = MAKERS.includes(crew.current?.agent) ? crew.current.agent : planned?.data?.agent
-  return MAKERS.includes(id) ? id : null
-}
-
-// The stretch of the journey the job is on right now, or null.
-export function activeRoute(crew, now) {
-  const { agent, edges } = activePath(crew, now)
-  if (edges.includes('sentinel-branch')) return ['reviewer', 'branch']
-  const owner = jobOwner(crew)
-  if (!owner || !crew.current) return null
-  if (agent === 'sentinel') return [owner, 'sentinel']
-  if (agent === 'reviewer') return ['sentinel', 'reviewer']
-  if (agent !== owner) return null
-  return (stepOf(crew.current.step)?.round ?? 1) > 1 ? ['reviewer', owner] : ['scout', owner]
-}
-
-// Which arrows on the floor belong to that stretch.
-export function litArrows(route) {
-  if (!route) return []
-  const [from, to] = route
-  if (from === 'reviewer' && to === 'hunter') return ['ask-hunter']
-  if (from === 'scout') return ['plan-make', ...(to === 'fixer' ? ['hunter-fixer'] : []), ...(to === 'keeper' ? ['fixer-keeper'] : [])]
-  if (to === 'sentinel') return ['make-check']
-  if (to === 'reviewer') return ['sentinel-reviewer']
-  return to === 'branch' ? ['check-save'] : ['sent-back']
+// The stretch of the journey the job is on right now, or null. It is read from the stops the job really made.
+export function activeRoute(crew) {
+  if (crew.route !== undefined) return crew.route
+  const trail = crew.current?.trail ?? []
+  if (crew.ended || !trail.length) return null
+  if (['commit', 'metrics'].includes(crew.current.step)) return ['reviewer', 'branch']
+  const [before, here] = trail.slice(-2).map(stop => stop.agent)
+  if (!here || before === here || !Object.hasOwn(PLACES, before) || !Object.hasOwn(PLACES, here)) return null
+  return before === 'scout' && here === 'keeper' ? ['fixer', 'keeper'] : [before, here]
 }
 
 function entity(doc, id, x, y, size = 5.8) {
@@ -169,7 +167,7 @@ function plaque(doc, [x, y], name, detail) {
 export function tileNote(agent) {
   const result = `${agent.big} ${agent.unit}`.trim()
   const jobs = agent.accepted + agent.held
-  if (!MAKERS.includes(agent.id)) return result
+  if (['scout', 'reviewer', 'sentinel'].includes(agent.id)) return result
   if (!jobs) return agent.working ? 'First job' : 'No work yet'
   return agent.big === '0' ? `${plural(jobs, 'job')}, ${result}` : result
 }
@@ -190,54 +188,73 @@ function agentTile(doc, crew, agent, selected, index) {
 }
 
 // Every accepted change adds one slab to the pile at the end of the road.
-function branchTile(doc, crew, changes) {
+function branchTile(doc, changes) {
   const at = PLACES.branch
   const slabs = Array.from({ length: Math.min(changes, MAX_SLABS) }, (_, i) => box(doc, [at[0], at[1] - 4 - i * SLAB_STEP], SLAB, 'slab change'))
   return s(doc, 'g', { class: 'tile branchTile', 'data-agent': 'branch' }, box(doc, at, TILE, 'slab'), slabs)
 }
 
-// Changes only when something visible changes, so a refresh in between can keep the running animation.
-export function stageKey(crew, now, selected) {
-  const board = agentBoard(crew).map(agent => [agent.id, agent.working, tileNote(agent)])
-  return JSON.stringify([crew.id, selected, board, activeRoute(crew, now), changeJobs(crew).length])
+// The one stop that is a person. It opens the Contracts page.
+export function rulesNote(crew) {
+  const rules = crew.contracts ?? []
+  const waiting = rules.filter(rule => rule.status === 'proposed').length
+  if (waiting) return `${plural(waiting, 'rule')} to approve`
+  const active = rules.filter(rule => rule.status === 'approved').length
+  return active ? `${plural(active, 'rule')} approved` : 'No rules yet'
 }
 
-export function renderStage(doc, { crew, now, selected = null }) {
+function youTile(doc, crew) {
+  const at = PLACES.you
+  const waiting = (crew.contracts ?? []).some(rule => rule.status === 'proposed')
+  const [x, y] = [at[0], at[1] + 6]
+  return s(doc, 'a', { class: 'tile youTile' + (waiting ? ' is-waiting' : ''), href: '#contracts', 'data-agent': 'you', 'aria-label': `You, ${rulesNote(crew)}. Open Contracts.` },
+    s(doc, 'g', { class: 'lift' }, box(doc, at, TILE, 'slab'),
+      s(doc, 'ellipse', { class: 'shadow', cx: at[0], cy: at[1] + 7, rx: 22, ry: 9 }),
+      s(doc, 'path', { class: 'person', d: `M${x - 17} ${y} v-14 a17 17 0 0 1 34 0 v14 z` }), s(doc, 'circle', { class: 'person', cx: x, cy: y - 42, r: 11 })))
+}
+
+// Changes only when something visible changes, so a refresh in between can keep the running animation.
+export function stageKey(crew, selected) {
+  const board = agentBoard(crew).map(agent => [agent.id, agent.working, tileNote(agent)])
+  return JSON.stringify([crew.id, selected, board, activeRoute(crew), changeJobs(crew).length, rulesNote(crew)])
+}
+
+export function renderStage(doc, { crew, selected = null }) {
   const board = agentBoard(crew)
-  const route = activeRoute(crew, now)
+  const route = activeRoute(crew)
   const changes = changeJobs(crew).length
-  const back = (a, b) => PLACES[a.id][1] - PLACES[b.id][1]
   const tiles = [
     ...board.map((agent, index) => ({ id: agent.id, node: agentTile(doc, crew, agent, selected, index), top: agent.working })),
-    { id: 'branch', node: branchTile(doc, crew, changes), top: false }
-  ].sort((a, b) => Number(a.top) - Number(b.top) || back(a, b))
-  const path = route ? journey(...route) : null
+    { id: 'you', node: youTile(doc, crew), top: false }, { id: 'branch', node: branchTile(doc, changes), top: false }
+  ].sort((a, b) => Number(a.top) - Number(b.top) || PLACES[a.id][1] - PLACES[b.id][1])
+  const path = route && route[0] !== 'you' ? journey(...route) : null
   const lit = litArrows(route)
-  return s(doc, 'svg', { class: 'stageScene', viewBox: `0 0 ${SCENE.width} ${SCENE.height}`, role: 'group', 'aria-label': 'Work moves from Plan to Make to Check to Save', 'data-key': stageKey(crew, now, selected) },
+  const resting = !route && !crew.current && !crew.ended && Boolean(crew.jobs?.length)
+  return s(doc, 'svg', { class: 'stageScene', viewBox: `0 0 ${SCENE.width} ${SCENE.height}`, role: 'group', 'aria-label': 'Work moves from Plan to Make to Check to Save. Real bugs go to Repair and become rules.', 'data-key': stageKey(crew, selected) },
     ISLANDS.map(item => island(doc, item)),
-    loop(doc, !route && !crew.ended && Boolean(crew.jobs?.length)),
+    loop(doc, resting || lit.includes('loop'), lit.includes('rules-join')),
     ARROWS.map(item => arrow(doc, item, lit.includes(item.id))),
     path ? s(doc, 'path', { class: 'road is-active', d: path, 'data-route': route.join('-') }) : null,
     tiles.map(tile => tile.node),
     s(doc, 'g', { class: 'plaques', 'aria-hidden': 'true' },
       board.map(agent => plaque(doc, PLACES[agent.id], agent.name, tileNote(agent))),
-      plaque(doc, PLACES.branch, 'Night branch', plural(changes, 'accepted change'))),
+      plaque(doc, PLACES.you, 'You', rulesNote(crew)),
+      plaque(doc, PLACES.branch, 'Night branch', plural(changes, 'saved change'))),
     path ? s(doc, 'g', { class: 'parcel', style: `offset-path:path("${path}")`, 'aria-hidden': 'true' }, box(doc, [0, -12], { w: 13, h: 6.5, depth: 12 }, 'slab')) : null)
 }
 
 // A new zoom level and the scroll position that keeps the middle of the view where it is.
-export function zoomTo(next, before, box) {
+export function zoomTo(next, before, view) {
   const zoom = Math.min(2, Math.max(1, next))
   if (zoom === 1) return { zoom, x: 0, y: 0 }
   const keep = (start, size) => (start + size / 2) * zoom / before - size / 2
-  return { zoom, x: keep(box.scrollLeft, box.clientWidth), y: keep(box.scrollTop, box.clientHeight) }
+  return { zoom, x: keep(view.scrollLeft, view.clientWidth), y: keep(view.scrollTop, view.clientHeight) }
 }
 
-// One sentence under the scene, for anyone who cannot or does not want to follow the animation.
+// One sentence under the heading, for anyone who cannot or does not want to follow the animation.
 export function stageCaption(crew, now) {
-  const route = activeRoute(crew, now)
+  const route = activeRoute(crew)
   if (!route) return heroInfo(crew, now).sentence
-  const name = id => id === 'branch' ? 'the night branch' : agentInfo(id).name
-  const title = trails(crew)[0]?.current ? trails(crew)[0].title : ''
-  return `${title ? title + ': ' : ''}${name(route[0])} to ${name(route[1])}.`
+  const name = id => (id === 'branch' ? 'the night branch' : agentInfo(id).name)
+  return `${crew.current?.title ? crew.current.title + ': ' : ''}${name(route[0])} to ${name(route[1])}.`
 }

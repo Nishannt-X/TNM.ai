@@ -7,7 +7,8 @@ import { TABS, TOOLS_TAB, labRun, pickMorning, resolveRoute } from './history-fo
 import { pickCrew, queueView } from './crew-format.js'
 import { attachDropdowns } from './dropdown.js'
 import { drawerKey, renderDrawer } from './drawer.js'
-import { isNight, pickAgent } from './night-format.js'
+import { isNight, pickAgent, runningNow } from './night-format.js'
+import { BEAT_MS, nextCatch, pickMoments, renderMoment, renderReplay } from './replay.js'
 import { zoomTo } from './stage.js'
 const $ = s => document.querySelector(s)
 const main = $('#main'), dialog = $('dialog')
@@ -198,9 +199,12 @@ function render() {
   if(route.replace)history.replaceState(null,'',route.replace)
   const {id,agent:rawAgent}=route
   page=route.route
-  $('nav').replaceChildren(...TABS.map(t=>h(document,'a',{href:'#'+t.route,'aria-current':page===t.route?'page':null},iconNode(t.route),t.label)))
+  showRunning()
+  if(page!=='replay')stopReplay()
+  $('nav').replaceChildren(...TABS.map(t=>h(document,'a',{href:'#'+t.route,'aria-current':page===t.route||(page==='replay'&&t.route==='runs')?'page':null},iconNode(t.route),t.label)))
   run=id?db.runs.find(r=>r.id===id):db.runs.find(r=>status(r)==='Running')??db.runs[0]
-  document.title=labels[page]+' · TNM.ai'
+  document.title=(labels[page]??'Replay')+' · TNM.ai'
+  if(page==='replay'){replayPage(id);return}
   if(page==='branch'){toolsPage().catch(()=>{$('#offline').hidden=false});return}
   if(page==='crew'){
     const crew=pickCrew(db.crews??[],id)
@@ -284,6 +288,9 @@ document.addEventListener('click',e=>{
     if(!$('#drawer').hidden)$('#drawer .iconButton').focus()
   }
   if(a==='closedrawer')closeDrawer()
+  if(a==='replayplay')playReplay(!tape.timer)
+  if(a==='replaynext'||a==='replayback'){playReplay(false);moveReplay(nextCatch(replayMoments(),tape.index,a==='replaynext'?1:-1))}
+  if(a==='replayspeed'){tape.speed=Number(e.target.closest('[data-speed]').dataset.speed);drawReplay();if(tape.timer)playReplay(true);$('[data-speed="'+tape.speed+'"]')?.focus({preventScroll:true})}
   if(a==='allresults'){
     resultsAgent=e.target.closest('[data-do]').dataset.agent
     closeDrawer()
@@ -357,6 +364,13 @@ dialog.onsubmit=async e=>{
 let resultsAgent=null, zoom=1, view={x:0,y:0}, drag=null
 const dropdowns=attachDropdowns(document)
 document.addEventListener('choose',e=>{
+  if(e.detail.id==='replayPick'){
+    Object.assign(tape,{pick:e.detail.value,index:0})
+    drawReplay()
+    playReplay(true)
+    $('#replayPick-button')?.focus({preventScroll:true})
+    return
+  }
   if(e.detail.id!=='resultsAgent')return
   resultsAgent=e.detail.value
   render()
@@ -421,6 +435,64 @@ document.addEventListener('keydown',e=>{
   if(tile&&(e.key==='Enter'||e.key===' ')){e.preventDefault();tile.dispatchEvent(new MouseEvent('click',{bubbles:true}))}
 })
 
+// ---------- Is anything running? Shown on every page. ----------
+function showRunning(){
+  const state=runningNow(db.crews,Date.now()), node=$('#running')
+  node.className='runningNow '+(state.live?'is-live':'')
+  node.href=state.href
+  node.lastElementChild.textContent=state.live&&state.left?state.label+', '+state.left:state.label
+}
+
+// ---------- Replay: a past run, played back from its log ----------
+const tape={id:null,story:null,pick:'all',index:0,speed:1,timer:null,failed:''}
+const replayRun=()=>db.crews?.find(c=>c.id===tape.id)??db.runs.find(r=>r.id===tape.id)??{id:tape.id}
+const replayMoments=()=>pickMoments(tape.story??{},tape.pick)
+function drawReplay(){
+  if(!tape.story){
+    main.replaceChildren(h(document,'div',{class:'heading'},h(document,'h1',{text:'Replay'})),h(document,'section',{class:'panel detail'},h(document,'p',{text:tape.failed||'Reading the log of this run…'})))
+    return
+  }
+  main.replaceChildren(renderReplay(document,{run:replayRun(),story:tape.story,pick:tape.pick,index:tape.index,playing:!!tape.timer,speed:tape.speed}))
+  showStage()
+}
+function replayPage(id){
+  if(tape.id===id){if(!main.querySelector('.replayPage'))drawReplay();return}
+  stopReplay()
+  Object.assign(tape,{id,story:null,pick:'all',index:0,failed:''})
+  drawReplay()
+  fetch('/api/story?run='+encodeURIComponent(id)).then(async r=>{const j=await r.json();if(!r.ok)throw Error(j.error);return j})
+    .then(story=>{if(tape.id===id&&page==='replay'){tape.story=story;playReplay(!matchMedia('(prefers-reduced-motion:reduce)').matches);drawReplay()}})
+    .catch(()=>{if(tape.id===id&&page==='replay'){tape.failed='The log of this run could not be read.';drawReplay()}})
+}
+// Only the changing parts are redrawn, so the slider keeps its focus while someone drags it.
+function moveReplay(index){
+  const moments=replayMoments()
+  tape.index=Math.max(0,Math.min(moments.length-1,index))
+  const now=$('#replayNow')
+  if(!now)return
+  now.replaceWith(renderMoment(document,{run:replayRun(),moments,index:tape.index,playing:!!tape.timer}))
+  $('#replayAt').value=tape.index
+  $('#replayCount').textContent=(tape.index+1)+' of '+moments.length
+  showStage()
+}
+function stopReplay(){clearInterval(tape.timer);tape.timer=null}
+function playReplay(on){
+  stopReplay()
+  const last=()=>tape.index>=replayMoments().length-1
+  if(on){
+    if(last())moveReplay(0)
+    tape.timer=setInterval(()=>{if(last())playReplay(false);else moveReplay(tape.index+1)},BEAT_MS/tape.speed)
+  }
+  const play=$('.replayPlay')
+  if(play){play.textContent=on?'Pause':last()?'Play again':'Play';play.setAttribute('aria-label',play.textContent)}
+}
+document.addEventListener('input',e=>{if(e.target.id==='replayAt'){playReplay(false);moveReplay(Number(e.target.value))}})
+document.addEventListener('keydown',e=>{
+  if(page!=='replay'||e.key!==' '||e.target.closest?.('button,input,a,.dropdown'))return
+  e.preventDefault()
+  playReplay(!tape.timer)
+})
+
 let loading=false
 async function sync(){
   if(loading)return
@@ -437,7 +509,7 @@ async function sync(){
         location.hash='runs/'+waiting
         waiting=''
       }
-      if(!dialog.open&&!dropdowns.isOpen()&&!drag){if(page!=='branch'||!$('#inspect'))render();lastData=text}
+      if(!dialog.open&&!dropdowns.isOpen()&&!drag){if(page==='replay'&&tape.story)showRunning();else if(page!=='branch'||!$('#inspect'))render();lastData=text}
     }
   }catch{$('#offline').hidden=false}
   finally{loading=false}
@@ -445,6 +517,7 @@ async function sync(){
 window.onhashchange=()=>{filter=location.hash.startsWith('#runs/')?'allEvents':'all';dialog.close();render();window.scrollTo(0,0)}
 setInterval(()=>{
   const now=Date.now(), id=location.hash.split('/')[1]
+  showRunning()
   if(page==='crew')tickCrew(main,pickCrew(db.crews,id,now),now)
   else if(page==='reports')tickMorning(main,pickMorning(db.crews,id),now)
   else if(page==='runs' && !id)tickHistory(main,{crews:db.crews,runs:db.runs,queue:db.queue,now})

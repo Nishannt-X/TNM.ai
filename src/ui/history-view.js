@@ -20,7 +20,7 @@ function statusNode(doc, status) {
 
 function rowNode(doc, row) {
   const when = Number.isFinite(row.started) && row.started > 0 ? new Date(row.started).toISOString() : null
-  return h(doc, 'li', {},
+  return h(doc, 'li', { class: 'historyItem' },
     h(doc, 'a', {
       class: 'historyRow', href: row.href, 'data-row': row.kind + ':' + row.id,
       'aria-label': `${row.type} ${row.name}, ${row.date}, ${row.length}, ${row.status.label}. ${row.results}`
@@ -29,7 +29,8 @@ function rowNode(doc, row) {
     h(doc, 'time', { class: 'hDate', datetime: when, text: row.date }),
     h(doc, 'span', { class: 'hLength', text: row.length }),
     statusNode(doc, row.status),
-    h(doc, 'span', { class: 'hResults', text: row.results })))
+    h(doc, 'span', { class: 'hResults', text: row.results })),
+    h(doc, 'a', { class: 'button hPlay', href: '#replay/' + row.id, 'aria-label': `Replay ${row.name}` }, h(doc, 'span', { class: 'playMark', 'aria-hidden': 'true' }), 'Replay'))
 }
 
 function labPanel(doc, run) {
