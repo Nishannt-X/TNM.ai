@@ -6,15 +6,15 @@ const RECENT = 6
 
 // Purpose and proof in plain words. These describe the rules the supervisor enforces (src/checks.mjs).
 export const PURPOSE = {
-  scout: ['Scout reads the backlog, the SonarQube scan, the test scores and the open bugs, then picks the job that matters most right now. Proven bugs always go first.', 'It only uses a SonarQube finding while that file is unchanged since the scan.'],
-  builder: ['Builder takes one feature from the backlog and builds it with tests, in its own copy of the shop.', 'Bugs are planted in the new code, and its tests must catch at least 60% of them.'],
-  hunter: ['Bug Hunter compares the code with the written spec, looking for places where they disagree.', 'Every bug needs a test that fails today. If it finds nothing, it says so.'],
-  fixer: ['Fixer repairs the cause of a proven bug.', 'The Bug Hunter\'s failing tests must pass, along with every other test.'],
-  keeper: ['Contract Keeper turns a fixed bug into a rule in plain words, so that kind of bug cannot come back. You approve the rule once.', 'The rule\'s test must fail on the code from before the fix.'],
+  scout: ['Scout reads the backlog, the SonarQube scan, the test scores and the open bugs, then gives the most useful job to a maker who is free, and says why.', 'It can only choose from jobs that a real signal created, and only for Builder, Sonar Fixer and Mutation Hunter. Nothing reaches the check room without passing them.'],
+  builder: ['Builder takes one feature from the backlog and builds it with tests, in its own copy of the shop.', 'Small bugs are planted in the new code, and the tests must catch at least 60% of them. If they are still weak, Mutation Hunter helps before the work moves on.'],
   sonar: ['Sonar Fixer clears findings from the real SonarQube scan without changing how the shop behaves.', 'Hiding a warning is not allowed, and SonarQube scans the branch again after the push.'],
-  mutation: ['Mutation Hunter looks for bugs the tests would miss. It gets a list of small planted bugs and writes tests that notice them.', 'At least 40% of the listed bugs must now be caught, and only tests may change.'],
-  reviewer: ['Reviewer tries to break every change before it is accepted. It works in a separate copy and runs its own experiments.', 'To send work back, it must give the exact input that goes wrong.'],
-  sentinel: ['Sentinel commits accepted work to the night branch, tests the whole branch again and pushes it.', 'If anything fails after a commit, the commit is rolled back.']
+  mutation: ['Mutation Hunter makes tests stronger. It gets small planted bugs that the tests missed and writes tests that notice them, also for work of its two neighbours.', 'The new tests must catch bugs that got away before, and it may only change tests.'],
+  sentinel: ['Sentinel runs every test in a clean, sandboxed copy each time anyone changes something. It also saves accepted work to the night branch.', 'If anything fails, the work goes back to whoever changed it, with the exact failure. A bad commit is rolled back.'],
+  hunter: ['Bug Hunter tries to break each change, and the older code around it, with inputs that nobody tested.', 'It must give the exact input, what the spec says and what really happened. If it finds nothing, it says so.'],
+  reviewer: ['Reviewer runs every reported bug again and decides if it is real. It also decides if the change is good enough to save.', 'A real bug goes to Fixer. Other problems go back to the maker with the exact input that goes wrong.'],
+  fixer: ['Fixer repairs the cause of each bug that Reviewer confirmed, while the work is still in the building.', 'It must add a test that fails on the code from before the fix. Then the work goes through the check room again.'],
+  keeper: ['Contract Keeper turns each fixed bug into a rule in plain words. You approve it once on the Contracts page, and from then on every job must pass it.', 'The rule\'s test must fail on the code from before the fix.']
 }
 
 function row(doc, crew, job) {
@@ -42,7 +42,7 @@ export function renderDrawer(doc, { crew, id, now }) {
       h(doc, 'div', { class: 'drawerTitle' }, h(doc, 'h2', { id: 'drawerTitle', text: agent.name }), h(doc, 'p', { class: 'drawerState', text: agent.statusLabel })),
       h(doc, 'button', { type: 'button', class: 'iconButton', 'data-do': 'closedrawer', 'aria-label': 'Close' }, h(doc, 'span', { class: 'cross', 'aria-hidden': 'true' }))),
     h(doc, 'p', { class: 'drawerNow', text: agent.working ? agent.doing || heroInfo(crew, now).sentence : crew.ended ? 'The shift has ended.' : 'Waiting for its next job.' }),
-    h(doc, 'div', { class: 'drawerNumbers' }, number(`${agent.big}`, agent.unit || 'results'), number(String(agent.accepted + agent.held), 'tried'), number(String(agent.held), 'sent back')),
+    h(doc, 'div', { class: 'drawerNumbers' }, number(`${agent.big}`, agent.unit || 'results'), number(String(agent.accepted + agent.held), 'times at work'), number(String(agent.held), 'sent back')),
     h(doc, 'h3', { text: 'What it is for' }), h(doc, 'p', { text: purpose }),
     h(doc, 'h3', { text: 'How its work is proved' }), h(doc, 'p', { text: proof }),
     h(doc, 'h3', { text: 'Latest work' }),

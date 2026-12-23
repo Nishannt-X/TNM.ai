@@ -1,7 +1,7 @@
 // Pure formatting for the Night Shift view. No DOM access: everything here is unit-tested in node.
 export const PATROL_BATCHES = 73
 const MINUTE = 60000
-const STOPPED_AFTER = 30 * MINUTE
+const STOPPED_AFTER = 5 * MINUTE
 
 export const AGENTS = [
   { id: 'scout', name: 'Scout', tone: 'violet', role: 'Watches origin/main and snapshots every new commit' },
@@ -64,7 +64,7 @@ export function stamp(at, timeZone = undefined) {
 
 const lastBeat = crew => Date.parse(crew.lastHeartbeat ?? '') || crew.updated || 0
 
-// A shift that never ended and has been silent for over 30 minutes was stopped early (crash, closed laptop, killed).
+// A shift that never ended and has been silent for over 5 minutes (it writes one every minute, also while it waits) was stopped early (crash, closed laptop, killed).
 export function isStopped(crew, now) {
   if (!crew || crew.ended) return false
   const last = lastBeat(crew)
@@ -102,8 +102,7 @@ export function pulse(crew, now) {
   if (isStopped(crew, now)) return { tone: 'done', label: 'Stopped', detail: 'Stopped early, last heartbeat ' + ago(age) }
   const detail = 'Heartbeat ' + ago(age)
   if (age < 2 * MINUTE) return { tone: 'green', label: 'Live', detail }
-  if (age < 7 * MINUTE) return { tone: 'amber', label: 'Quiet', detail }
-  return { tone: 'red', label: 'No signal', detail }
+  return { tone: 'amber', label: 'Quiet', detail }
 }
 
 export function laneAgent(lane) {

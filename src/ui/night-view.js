@@ -4,8 +4,8 @@ import { h, olderBanner, renderMarkdown, robot } from './crew-view.js'
 import { dropdown } from './dropdown.js'
 import { modeName } from './history-format.js'
 import {
-  CONTRACT_NOTE, DASH, acceptedByAgent, acceptedList, agentBoard, agentResults, beforeNow, bugRows, contractGroups, counts, heroInfo, morningVerdict,
-  nightFeed, nightStatus, notWorked, pickAgent, plural, proofFacts, resultsChart, sentBack, whenText
+  CONTRACT_NOTE, DASH, acceptedByAgent, acceptedList, agentBoard, agentInfo, agentResults, beforeNow, bugRows, contractGroups, counts, heroInfo, morningVerdict,
+  nightFeed, nightStatus, notWorked, pickAgent, plural, proofFacts, resultsChart, sentBack, trails, whenText
 } from './night-format.js'
 import { renderStage, stageCaption } from './stage.js'
 
@@ -108,7 +108,34 @@ function workflowPanel(doc, crew, now, selected) {
         h(doc, 'button', { type: 'button', class: 'iconButton', 'data-do': 'zoomout', 'aria-label': 'Zoom out', text: '−' }),
         h(doc, 'button', { type: 'button', class: 'iconButton', 'data-do': 'zoomin', 'aria-label': 'Zoom in', text: '+' }),
         h(doc, 'button', { type: 'button', class: 'button', 'data-do': 'zoomfit', text: 'Fit' }))),
-    h(doc, 'div', { class: 'stage', id: 'stage', tabindex: '0', 'aria-label': 'Drag to look around. Select an agent for details.' }, renderStage(doc, { crew, now, selected })))
+    h(doc, 'div', { class: 'stage', id: 'stage', tabindex: '0', 'aria-label': 'Drag to look around. Select an agent for details.' }, renderStage(doc, { crew, selected })),
+    trailList(doc, crew))
+}
+
+const STEP_NAME = { branch: 'Night branch' }
+const STEP_STATE = { done: 'done', now: 'working now' }
+
+// Which robots handled each job, in order, and how it ended.
+function trailList(doc, crew) {
+  const rows = trails(crew)
+  const step = ({ id, state, note, tone, title }) => {
+    const name = STEP_NAME[id] ?? agentInfo(id).name
+    return h(doc, 'li', { class: `trailStep is-${state}`, title: title || null },
+      h(doc, 'span', { class: 'trailIcon ' + (id === 'branch' ? 'mint' : agentInfo(id).tone), 'aria-hidden': 'true' }, id === 'branch' ? branchIcon(doc) : robot(doc, id)),
+      h(doc, 'span', { class: 'trailName' }, name, note ? h(doc, 'small', { class: tone, text: note }) : null), h(doc, 'span', { class: 'srOnly', text: ', ' + STEP_STATE[state] }))
+  }
+  return h(doc, 'div', { class: 'trails' },
+    h(doc, 'div', { class: 'trailsHead' }, h(doc, 'h3', { text: 'The way each job went' }), crew.jobs?.length || crew.active?.length ? h(doc, 'a', { class: 'button', href: '#replay/' + crew.id, text: 'Replay this run' }) : null),
+    rows.length ? h(doc, 'ol', { class: 'trailRows' }, rows.map(row => h(doc, 'li', { class: 'trail' + (row.current ? ' is-current' : ''), 'data-job': row.id },
+      h(doc, 'div', { class: 'trailTitle' }, h(doc, 'strong', { text: row.title }), row.why ? h(doc, 'small', {}, h(doc, 'b', { text: 'Why now: ' }), row.why) : null),
+      h(doc, 'ol', { class: 'trailSteps' }, row.steps.map(step)),
+      h(doc, 'span', { class: 'status ' + row.tone, text: row.end }))))
+      : h(doc, 'p', { text: 'The first job is about to start.' }))
+}
+
+function branchIcon(doc) {
+  return s(doc, 'svg', { viewBox: '0 0 24 24', width: '20', height: '20', fill: 'none', stroke: 'currentColor', 'stroke-width': '2', 'stroke-linecap': 'round' },
+    s(doc, 'path', { d: 'M6 3v12M18 8c0 8-12 4-12 10M9 18a3 3 0 1 1-6 0 3 3 0 1 1 6 0M21 6a3 3 0 1 1-6 0 3 3 0 1 1 6 0' }))
 }
 
 // ---------- Results of one agent ----------

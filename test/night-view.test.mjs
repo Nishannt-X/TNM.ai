@@ -22,7 +22,7 @@ test('night page for a running crew shows hero, strip, eight cards, accepted wor
   assert.equal(page.querySelector('#nightLeft').textContent, '1:48:00 left')
   assert.equal(page.querySelector('#nightBar').attributes.style, '--p:70.00%')
   assert.equal(page.querySelector('.shiftBar').attributes['aria-valuenow'], '70')
-  assert.equal(page.querySelector('#nightNow').textContent, 'Fixer is working on "Make 3 failing tests pass in refunds.mjs", step 2 of 3.')
+  assert.equal(page.querySelector('#nightNow').textContent, 'Fixer is fixing a bug in "Make 3 failing tests pass in refunds.mjs".')
   assert.equal(page.querySelector('.scene').tagName, 'div')
   const pr = page.querySelector('.prLink')
   assert.equal(pr.tagName, 'a')
@@ -91,7 +91,7 @@ test('night page never builds HTML from run data', () => {
   const page = renderNightPage(doc, { crews: [crew], crew, now: NOW })
   const all = [...page.walk()]
   assert.equal(all.some(node => node.tagName === 'script' || node.tagName === 'img'), false)
-  assert.equal(all.filter(node => node.tagName === 'b').every(node => ['Proof: ', 'Why: '].includes(node.textContent) || node.attributes.id === 'nightPulseLabel'), true)
+  assert.equal(all.filter(node => node.tagName === 'b').every(node => ['Proof: ', 'Why: ', 'Why now: '].includes(node.textContent) || node.attributes.id === 'nightPulseLabel'), true)
   assert.equal(page.querySelectorAll('.itemTitle').some(node => node.textContent === '<b>Loyalty points</b>'), true)
 })
 
@@ -207,7 +207,7 @@ test('morning report for a running crew and for one without a draft PR', () => {
 
 test('morning report for an empty new crew', () => {
   const crew = emptyCrew()
-  const page = renderNightMorning(doc, { crews: [crew], crew, now: T0 + 600000 })
+  const page = renderNightMorning(doc, { crews: [crew], crew, now: T0 + 240000 })
   assert.equal(page.querySelector('#nightVerdict').textContent, 'The crew has not accepted any changes yet. Nothing has been merged.')
   assert.match(page.querySelector('.delivered').textContent, /has not accepted any changes yet/)
   assert.equal(page.querySelector('.bugSummary').textContent, 'No bugs were proved.')
@@ -221,13 +221,13 @@ test('morning report for an empty new crew', () => {
 test('ticking moves the clock, pulse, sentence and status without rebuilding', () => {
   const crew = runningCrew()
   const page = renderNightPage(doc, { crews: [crew], crew, now: NOW })
-  tickNight(page, crew, NOW + 10 * 60000)
-  assert.equal(page.querySelector('#nightElapsed').textContent, '4h 22m')
-  assert.equal(page.querySelector('#nightLeft').textContent, '1:38:00 left')
-  assert.equal(page.querySelector('#nightBar').attributes.style, '--p:72.78%')
-  assert.equal(page.querySelector('.shiftBar').attributes['aria-valuenow'], '73')
-  assert.equal(page.querySelector('#nightPulse').className, 'pulse red')
-  assert.equal(page.querySelector('#nightPulseLabel').textContent, 'No signal')
+  tickNight(page, crew, NOW + 4 * 60000)
+  assert.equal(page.querySelector('#nightElapsed').textContent, '4h 16m')
+  assert.equal(page.querySelector('#nightLeft').textContent, '1:44:00 left')
+  assert.equal(page.querySelector('#nightBar').attributes.style, '--p:71.11%')
+  assert.equal(page.querySelector('.shiftBar').attributes['aria-valuenow'], '71')
+  assert.equal(page.querySelector('#nightPulse').className, 'pulse amber')
+  assert.equal(page.querySelector('#nightPulseLabel').textContent, 'Quiet')
   tickNight(page, crew, NOW + 60 * 60000)
   assert.equal(page.querySelector('#nightElapsed').textContent, '4h 11m')
   assert.equal(page.querySelector('#nightLeft').textContent, 'Stopped early')
@@ -256,8 +256,8 @@ test('crew-view delegates version 2 crews and keeps version 1 untouched', () => 
   const old = { id: 'old', name: 'old', started: T0, deadline: T0 + 6 * 3600000, ended: null, updated: T0, cycle: 1, stats: {}, patrol: {}, sonar: {}, tests: {}, timeline: [] }
   assert.equal(renderCrewPage(doc, { crews: [old], now: T0 + 60000 }).querySelectorAll('.crewCard').length, 5)
   assert.equal(renderMorningPage(doc, { crews: [old], now: T0 + 60000 }).className, 'morningPage')
-  tickCrew(page, night, NOW + 10 * 60000)
-  assert.equal(page.querySelector('#nightElapsed').textContent, '4h 22m')
+  tickCrew(page, night, NOW + 4 * 60000)
+  assert.equal(page.querySelector('#nightElapsed').textContent, '4h 16m')
   tickMorning(morning, finishedCrew(), NOW)
   assert.equal(morning.querySelector('#nightStatusLabel').textContent, 'Shift complete')
   assert.equal(renderCrewPage(doc, { crews: [] }).querySelector('h2').textContent, 'No night shift yet')
@@ -290,6 +290,18 @@ test('no em dashes in the new modules', () => {
 // ---------- Workflow, results, chart and rules ----------
 
 const buttonsOf = node => node.querySelectorAll('button').map(b => b.textContent)
+
+test('each job lists the agents that handled it', () => {
+  const crew = runningCrew()
+  const page = renderNightPage(doc, { crews: [crew], crew, now: NOW })
+  const rows = page.querySelectorAll('.trail')
+  assert.ok(rows.length > 3)
+  assert.ok(rows.every(row => row.querySelectorAll('.trailStep').length >= 3 && row.querySelectorAll('rect').length > 20))
+  assert.match(page.querySelector('.trails').textContent, /Scout, done[\s\S]*Bug Hunterreports a bug, done[\s\S]*Fixer, working now/)
+  assert.equal(page.querySelector('.trails').querySelector('.button').attributes.href, '#replay/night2')
+  const quiet = emptyCrew()
+  assert.match(renderNightPage(doc, { crews: [quiet], crew: quiet, now: T0 }).querySelector('.trails').textContent, /about to start/)
+})
 
 test('results by agent follow the dropdown, or the agent that finished something last', () => {
   const crew = runningCrew()

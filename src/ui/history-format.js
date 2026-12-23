@@ -46,6 +46,7 @@ export function resolveRoute(hash, { crews = [], runs = [] } = {}) {
   const home = crews.length ? 'crew' : 'runs'
   const route = { id: id || null, agent: agent || null, replace: null }
   if (raw === 'tools') return { ...route, route: 'branch' }
+  if (raw === 'replay' && route.id) return { ...route, route: 'replay' }
   if (raw === 'overview') return { route: home, id: null, agent: null, replace: '#' + home }
   if (!TABS.some(tab => tab.route === raw)) return { route: home, id: null, agent: null, replace: null }
   // An old link may name a night shift under History: open it in the shift view.
