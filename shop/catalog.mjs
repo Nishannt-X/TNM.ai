@@ -22,8 +22,11 @@ export function createCatalog(products) {
 
   return {
     get(sku) {
-      const product = bySku.get(sku)
-      if (!product) throw new ShopError('UNKNOWN_SKU', `unknown sku ${sku}`, { sku })
+      const product = typeof sku === 'string' ? bySku.get(sku) : undefined
+      if (!product) {
+        const label = typeof sku === 'string' ? sku : typeof sku
+        throw new ShopError('UNKNOWN_SKU', `unknown sku ${label}`, { sku })
+      }
       return { ...product }
     },
     search(query = {}) {
