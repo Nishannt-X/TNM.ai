@@ -152,6 +152,14 @@ export function renderStage(doc, { crew, now, selected = null }) {
     path ? s(doc, 'g', { class: 'parcel', style: `offset-path:path("${path}")`, 'aria-hidden': 'true' }, box(doc, [0, -12], { w: 13, h: 6.5, depth: 12 }, 'slab')) : null)
 }
 
+// A new zoom level and the scroll position that keeps the middle of the view where it is.
+export function zoomTo(next, before, box) {
+  const zoom = Math.min(2, Math.max(1, next))
+  if (zoom === 1) return { zoom, x: 0, y: 0 }
+  const keep = (start, size) => (start + size / 2) * zoom / before - size / 2
+  return { zoom, x: keep(box.scrollLeft, box.clientWidth), y: keep(box.scrollTop, box.clientHeight) }
+}
+
 // One sentence under the scene, for anyone who cannot or does not want to follow the animation.
 export function stageCaption(crew, now) {
   const route = activeRoute(crew, now)

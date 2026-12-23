@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { doc } from './fake-dom.mjs'
 import { T0, emptyCrew, finishedCrew, runningCrew } from './night-fixtures.mjs'
-import { PLACES, activeRoute, jobOwner, renderStage, stageCaption, stageKey, walk } from '../src/ui/stage.js'
+import { PLACES, activeRoute, jobOwner, renderStage, stageCaption, stageKey, walk, zoomTo } from '../src/ui/stage.js'
 import { PURPOSE, drawerKey, renderDrawer } from '../src/ui/drawer.js'
 import { dropdown, nextIndex } from '../src/ui/dropdown.js'
 
@@ -94,4 +94,11 @@ test('the design keeps text at 12px or more, has both themes and honours reduced
   for (const size of css.matchAll(/font-size:(\d+(?:\.\d+)?)px/g)) assert.ok(Number(size[1]) >= 12, size[0])
   assert.match(css, /\[data-theme=light\]\{/)
   assert.match(css, /prefers-reduced-motion:reduce/)
+})
+
+test('zooming keeps the middle of the view in place and stays within limits', () => {
+  const box = { scrollLeft: 100, scrollTop: 50, clientWidth: 800, clientHeight: 400 }
+  assert.deepEqual(zoomTo(1.5, 1.25, box), { zoom: 1.5, x: 200, y: 100 })
+  assert.equal(zoomTo(9, 1, box).zoom, 2)
+  assert.deepEqual(zoomTo(0.5, 1.25, box), { zoom: 1, x: 0, y: 0 })
 })

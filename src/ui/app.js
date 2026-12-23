@@ -8,6 +8,7 @@ import { pickCrew, queueView } from './crew-format.js'
 import { attachDropdowns } from './dropdown.js'
 import { drawerKey, renderDrawer } from './drawer.js'
 import { isNight, pickAgent } from './night-format.js'
+import { zoomTo } from './stage.js'
 const $ = s => document.querySelector(s)
 const main = $('#main'), dialog = $('dialog')
 const esc = v => String(v ?? '').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'",'&#39;')
@@ -394,10 +395,8 @@ function showStage(){
   box.scrollTop=view.y
 }
 function zoomStage(next){
-  const box=$('#stage'), before=zoom
-  zoom=Math.min(2,Math.max(1,next))
-  const at=(start,size)=>(start+size/2)*zoom/before-size/2
-  view=zoom===1?{x:0,y:0}:{x:at(box.scrollLeft,box.clientWidth),y:at(box.scrollTop,box.clientHeight)}
+  view=zoomTo(next,zoom,$('#stage'))
+  zoom=view.zoom
   showStage()
 }
 document.addEventListener('pointerdown',e=>{
