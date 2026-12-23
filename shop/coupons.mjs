@@ -3,6 +3,9 @@ import { allocate, percentOf } from './money.mjs'
 
 const TYPES = ['bogo', 'percent', 'fixed']
 
+// Names a value for an error message without ever converting it (a Symbol or odd object cannot be).
+const label = (value) => (typeof value === 'string' ? value : typeof value)
+
 const normalize = (code) => String(code).toUpperCase()
 
 const isObject = (value) => typeof value === 'object' && value !== null
@@ -57,7 +60,7 @@ export function applyCoupons(cart, catalog, coupons, options = {}) {
   const { now, uses = {} } = options
   const lines = cart.lines.map(({ sku, qty }) => {
     const product = catalog.get(sku)
-    if (!isObject(product)) throw new ShopError('UNKNOWN_SKU', `unknown sku ${sku}`)
+    if (!isObject(product)) throw new ShopError('UNKNOWN_SKU', `unknown sku ${label(sku)}`)
     return { sku, qty, price: product.price, category: product.category, left: product.price * qty }
   })
   const subtotal = lines.reduce((sum, line) => sum + line.left, 0)
@@ -67,7 +70,7 @@ export function applyCoupons(cart, catalog, coupons, options = {}) {
   const valid = []
   const rejected = []
   for (const coupon of coupons) {
-    if (!TYPES.includes(coupon.type)) throw new ShopError('BAD_COUPON', `bad coupon type ${coupon.type}`)
+    if (!TYPES.includes(coupon.type)) throw new ShopError('BAD_COUPON', `bad coupon type ${label(coupon.type)}`)
     const key = normalize(coupon.code)
     let reason = null
     if (seen.has(key)) reason = 'DUPLICATE'
