@@ -10,7 +10,13 @@ const TRANSITIONS = {
   shipped: { deliver: 'delivered' }
 }
 
-const sum = (values) => values.reduce((total, value) => total + value, 0)
+// Exact sum of non-negative whole cents: refuses once a running sum leaves the safe integer range.
+const sum = (values) =>
+  values.reduce((total, value) => {
+    const next = total + value
+    if (!Number.isSafeInteger(next)) throw new ShopError('BAD_AMOUNT', 'amount is too large to add up exactly')
+    return next
+  }, 0)
 
 // `shipping` is { weightGrams, express, member }; taxRate is a fraction.
 const isObject = (value) => typeof value === 'object' && value !== null
@@ -38,9 +44,15 @@ export function checkout(args) {
   const { id, cart, catalog, inventory, coupons = [], now, uses = {}, taxRate = 0, shipping } = args
   const base = cart.lines.map(({ sku, qty }) => {
     const product = catalog.get(sku)
+    if (!isObject(product) || Array.isArray(product)) throw new ShopError('UNKNOWN_SKU', 'catalog has no product for that sku', { sku })
+    if (!Number.isSafeInteger(product.price) || product.price < 0) throw new ShopError('BAD_PRICE', 'product price must be a non-negative integer number of cents', { sku })
     if (!Number.isInteger(qty) || qty < 1) throw new ShopError('BAD_QTY', 'qty must be a positive integer')
-    return { sku, qty, price: product.price, taxable: Boolean(product.taxable), amount: product.price * qty }
+    const amount = product.price * qty
+    if (!Number.isSafeInteger(amount)) throw new ShopError('BAD_AMOUNT', 'line amount is too large')
+    return { sku, qty, price: product.price, taxable: Boolean(product.taxable), amount }
   })
+
+  const subtotal = sum(base.map((line) => line.amount))
 
   inventory.reserve(
     id,
@@ -48,7 +60,6 @@ export function checkout(args) {
     now
   )
   try {
-    const subtotal = sum(base.map((line) => line.amount))
     const { discount } = applyCoupons(cart, catalog, coupons, { now, uses })
     const discounts = discount > 0 ? allocate(discount, base.map((line) => line.amount)) : base.map(() => 0)
     const net = base.map((line, index) => line.amount - discounts[index])
@@ -75,7 +86,7 @@ export function checkout(args) {
       discount,
       tax,
       shipping: shippingCost,
-      total: subtotal - discount + tax + shippingCost,
+      total: sum([subtotal - discount, tax, shippingCost]),
       createdAt: now,
       history: [],
       refunds: []
