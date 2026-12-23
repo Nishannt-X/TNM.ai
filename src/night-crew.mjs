@@ -122,7 +122,7 @@ export async function runNight(argv, overrides = {}) {
   function outputs() {
     persist()
     const mine = contracts.all().filter(contract => contract.run === opts.name || contract.commits[opts.name])
-    const { config: _config, scores: _scores, lastStart: _lastStart, ...shown } = state
+    const { config: _config, scores: _scores, pushed: _pushed, lastStart: _lastStart, ...shown } = state
     const jobs = state.jobs.map(({ patch: _patch, ...job }) => job)
     const bugs = state.bugs.map(({ patch: _patch, ...bug }) => bug)
     save(file('crew.json'), JSON.stringify({
@@ -216,6 +216,7 @@ export async function runNight(argv, overrides = {}) {
     try {
       await integration.push()
       state.pushedSha = state.headSha
+      state.pushed = { ...Object.fromEntries(Object.entries(state.pushed ?? {}).slice(-30)), [state.headSha]: hashesOf(integration.dir) }
       state.localOnly = null
       state.pr ??= await deps.ensureDraft({
         repo: opts.repo, branch, title: `Night shift ${opts.name}: Corner Shop`,
@@ -240,12 +241,20 @@ export async function runNight(argv, overrides = {}) {
       const before = state.sonar
       state.sonar = scan
       if (scan.revision && scan.revision !== before?.revision) log('scout', 'sonar_scan', { revision: scan.revision, gate: scan.gate, failing: scan.failing, issues: scan.total, coverage: scan.coverage })
-      if (!scan.fresh) return
+      if (!state.pushed?.[scan.revision]) return
       Object.assign(state.now, { sonarIssues: scan.total, gate: scan.gate })
       if (state.before.sonarIssues === null) Object.assign(state.before, { sonarIssues: scan.total, gate: scan.gate })
     } catch (error) {
       log('scout', 'error', { message: message(error) })
     }
+  }
+
+  // Agents commit faster than SonarQube scans. A finding still holds while its file is the one that was scanned.
+  function currentFindings() {
+    const scanned = state.pushed?.[state.sonar?.revision]
+    if (!scanned) return { sonarFresh: false, sonarIssues: [] }
+    const now = hashesOf(integration.dir)
+    return { sonarFresh: true, sonarIssues: state.sonar.issues.filter(issue => scanned[issue.file] && scanned[issue.file] === now[issue.file]) }
   }
 
   function noteBugs(job, result) {
@@ -434,7 +443,7 @@ export async function runNight(argv, overrides = {}) {
       const early = state.lastStart + opts.paceMs - Date.now()
       const late = deadline - Date.now() < deps.lastStartMs
       const job = early > 0 || late ? null : nextJob({
-        backlog, history: state.jobs, sonarIssues: state.sonar?.issues ?? [], sonarFresh: Boolean(state.sonar?.fresh && state.sonar.revision === state.headSha),
+        backlog, history: state.jobs, ...currentFindings(),
         scores: state.scores, hashes: hashesOf(integration.dir), bugs: state.bugs
       })
       if (!job) {

@@ -135,6 +135,29 @@ test('a fixed bug becomes a rule, and an approved rule joins the suite of every 
   } finally { w.clean() }
 })
 
+test('SonarQube findings are used while their file is unchanged since the scan, even when the branch moved on', async () => {
+  const w = world()
+  writeFileSync(join(w.dir, 'shop/cart.mjs'), 'export const cart = 1\n')
+  writeFileSync(join(w.dir, 'shop/backlog.json'), '[]')
+  const issue = (key, file) => ({ key, file, line: 1, rule: 'r', severity: 'MAJOR', message: 'm' })
+  let scanned = null
+  const files = []
+  try {
+    await runNight(['n1', '--hours', '0.0008', '--heartbeat-ms', '300'], {
+      ...w.deps, mutationScore: async () => ({ killed: 1, total: 2, score: 0.5, survivors: [{ id: 'm1' }] }),
+      sonarStatus: async ({ sha }) => { scanned ??= sha; return { fresh: sha === scanned, revision: scanned, gate: 'ERROR', failing: [], issues: [issue('a', 'shop/tax.mjs'), issue('b', 'shop/cart.mjs')], total: 2, coverage: 70 } },
+      runJob: async ({ job }) => {
+        if (job.kind === 'sonar') files.push(job.module)
+        if (job.kind !== 'tests') return { status: 'clean', files: [], rounds: 1 }
+        return { status: 'accepted', patch: 'write shop/tax.mjs', files: [{ path: 'shop/tax.mjs' }], proof: '1 of 1', rounds: 1 }
+      }
+    })
+    assert.ok(files.includes('shop/cart.mjs'))
+    assert.equal(w.git.messages.length > 0, true)
+    assert.notEqual(scanned, w.git.heads.at(-1))
+  } finally { w.clean() }
+})
+
 test('a branch that fails its tests after a commit is rolled back and the job is held', async () => {
   const w = world()
   try {
