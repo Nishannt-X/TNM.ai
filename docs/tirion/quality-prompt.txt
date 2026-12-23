@@ -1,0 +1,18 @@
+You are working on TNM.ai (Node 24 ESM, no semicolons, 2-space indent, small functions, no new dependencies). Work only in this directory. Do not run git, do not touch runs/ or node_modules, and do not start servers. Read src/triage.mjs and its tests first (test/triage.test.mjs, test/triage-v2.test.mjs).
+
+Last night's real Sonar Fixer output had two quality problems. Fix both in src/triage.mjs, with tests.
+
+1. A suppression passed as a fix. For javascript:S5332, Tirion only appended `// NOSONAR ...` to the line, and the reviewer approved it. Add a guard inside verifyCandidate, next to the existing scope check and before any tests run. If the patch's changes are comment-only (every changed line is identical to its old version once comments and whitespace are removed), or the candidate adds a NOSONAR marker or an eslint-disable comment, return { ok: false, stage: 'suppression', output: 'Candidate only adds a comment or suppression instead of fixing the code. If this finding is a false positive, say so in a short note instead of changing code.' }.
+   - Strip comments safely: keep string, template and regex contents intact. A string containing '//' must not count as a comment. A small scanner is fine.
+   - Also extend the repair prompt so Tirion knows that suppressions and comment-only edits are rejected, and that it may answer with exactly the single line FALSE_POSITIVE: <reason> when the code is already correct.
+   - Handle that answer end to end. A repair or appeal reply starting with FALSE_POSITIVE: must not be verified as code. The final queue record gets status 'held', verification.stage 'false_positive', and verification.output set to the reason, so a human can mark it in SonarQube. Make sure the Omega workflow steps pass this through without crashing (tool steps never throw, as the existing comments explain). Add it to writeTriageReport's honest section.
+
+2. Overlapping drafts. Two open issues on the same file and line (javascript:S5850 and javascript:S8786 on src/console.mjs:126) produced two separate drafts that edit the same line, so approving both conflicts. In planCycle and triageQueue, when an issue is selected, attach every other open issue with the same file and line as issue.related = [{ key, rule, message }], and never select those related issues separately in the same or later cycles while the primary is unresolved. buildRepairPrompt and buildReviewPrompt must list every related rule, so one patch fixes them all. Then:
+   - The resulting record stores relatedKeys.
+   - The related issues are written to the queue as status 'merged' with mergedInto: primary key, so they count as handled.
+   - The report shows '+N related' on the primary item.
+   - Keep the queue item shape backward compatible.
+
+Tests: the comment-only detector (including strings that contain // and /*), the NOSONAR and eslint-disable guard, the FALSE_POSITIVE path end to end through runTriageCycle with fake workers, and same-line grouping (one Tirion repair call, two issue messages in the prompt, the second key marked merged).
+
+Finish by running: node --test --test-reporter=tap test/*.test.mjs ; npm run lint ; npm run build. Fix anything that fails. End with a short summary of the files changed and the results.

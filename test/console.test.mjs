@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
-import { lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { cpSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { request } from 'node:http'
 import { join, resolve } from 'node:path'
 import { setImmediate } from 'node:timers/promises'
@@ -55,7 +55,7 @@ async function fixture(t, services) {
       }, async res => {
         let text = ''
         for await (const chunk of res) text += chunk
-        accept({ status: res.statusCode, headers: res.headers, body: JSON.parse(text) })
+        accept({ status: res.statusCode, headers: res.headers, body: String(res.headers['content-type']).includes('json') ? JSON.parse(text) : null, text })
       })
       req.on('error', reject)
       req.end(typeof body === 'string' ? body : JSON.stringify(body))
@@ -77,7 +77,7 @@ async function fixture(t, services) {
 test('empty console, local request boundaries and JSON errors', async t => {
   const { call } = await fixture(t)
   const response = await call('/api/state')
-  assert.deepEqual(response.body, { runs: [], contract: null, queue: [], crews: [] })
+  assert.deepEqual(response.body, { runs: [], contract: null, queue: [], crews: [], nightContracts: [] })
   assert.equal(response.headers['x-content-type-options'], 'nosniff')
   assert.match(response.headers['content-security-policy'], /default-src 'self'/)
   assert.equal(response.headers['access-control-allow-origin'], undefined)
@@ -352,7 +352,7 @@ test('crew discovery ignores linked, invalid and oversized crew files', async t 
     ['linked', dir => symlinkSync(join(real, 'crew.json'), join(dir, 'crew.json'))],
     ['nostart', dir => writeFileSync(join(dir, 'crew.json'), JSON.stringify({ name: 'x' }))],
     ['array', dir => writeFileSync(join(dir, 'crew.json'), '[1]')],
-    ['huge', dir => writeFileSync(join(dir, 'crew.json'), crewFile({ pad: 'x'.repeat(300 * 1024) }))],
+    ['huge', dir => writeFileSync(join(dir, 'crew.json'), crewFile({ pad: 'x'.repeat(1100 * 1024) }))],
     ['bad.name', dir => writeFileSync(join(dir, 'crew.json'), crewFile())]
   ]) {
     const dir = join(root, name)
@@ -450,4 +450,355 @@ test('queue decisions cover test drafts with hashed receipts bound to the patch'
 test('test keys follow the Mutation Hunter format', () => {
   assert.ok(testKey('tests:src/ui/app.js:0123456789ab'))
   for (const bad of ['tests:src/a.mjs:0123456789AB', 'test:src/a.mjs:0123456789ab', 'tests::0123456789ab', 'tests:src/../a:0123456789ab', null]) assert.equal(testKey(bad), false)
+})
+
+// ---------- Night crew, version 2 ----------
+
+const wild = 'w'.repeat(2000)
+function nightFile(extra = {}) {
+  return JSON.stringify({
+    version: 2, name: 'Corner Shop night', target: 'Corner Shop', started: Date.parse(at(0)), deadline: Date.parse(at(360)), ended: null, updated: Date.parse(at(30)), cycle: 2,
+    branch: 'night/corner-shop', pr: { number: 7, url: 'https://github.com/Nishannt-X/TNM.ai/pull/7', token: 'private' }, headSha: 'a'.repeat(40),
+    current: { jobId: 'J003', agent: 'fixer', title: 'Make 3 failing tests pass in refunds.mjs', step: 'work2', since: Date.parse(at(20)), token: 'private' },
+    agents: [{ id: 'scout', name: 'Scout', does: 'Finds the work', status: 'idle', doing: null, accepted: 4, held: 0, tried: 4, metric: '4 jobs planned', token: 'private' },
+      { id: 'fixer', name: wild, does: wild, status: 'working', doing: 'refunds', accepted: 1, held: 1, tried: 2, metric: '1 fix accepted' },
+      { id: 'fixer', name: 'duplicate' }, { id: 'intruder', name: 'x' }, 'bad'],
+    before: { tests: 10, coverage: 61.5, mutationScore: 0.4, sonarIssues: 9, gate: 'ERROR', features: 0, modules: 3, token: 'private' },
+    now: { tests: 'many', coverage: 70, mutationScore: null, sonarIssues: 4, gate: 'OK', features: 2 },
+    jobs: [{ id: 'J001', kind: 'feature', agent: 'builder', title: 'Refund requests', status: 'accepted', proof: 'ok', summary: 's', reason: null, rounds: 2, commit: 'b'.repeat(40), startedAt: 1, endedAt: 2, review: { verdict: 'approve', risk: 'low', notes: wild, token: 'private' }, secret: 'private' },
+      { id: 'J002', agent: 'nobody', title: wild, status: 'held', reason: wild, commit: 'not a sha' }, { id: '../J3' }, 'bad', null],
+    bugs: [{ id: 'B1', title: 'Rounding', module: 'shop/refunds.mjs', status: 'fixed', expected: '1.00', actual: '0.99', foundBy: 'hunter', commit: 'c'.repeat(7),
+      items: [{ title: 'Half cent', expected: '1.00', actual: '0.99', token: 'private' }, 'bad'] }, { id: 'B2', status: 'weird' }, { id: 'B3', status: 'noticed', items: 'no' }],
+    stats: { tirionCalls: 30, inputTokens: 5, outputTokens: 6, costUsd: 1.5, waits: 1, waitedMin: 12, restarts: 1, omegaCheckpoints: 20, omegaResumes: 2, heartbeats: 99, secret: 'private' },
+    router: { token: 'private' }, token: 'private', ...extra
+  })
+}
+
+test('state sanitizes night crews of version 2 through an allow-list', async t => {
+  const { root, state } = await fixture(t)
+  const dir = join(root, 'night2')
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(join(dir, 'crew.json'), nightFile())
+  writeFileSync(join(dir, 'night-shift.jsonl'),
+    row(0, 'shift', 'start', { hours: 6, token: 'private' }) + row(1, 'shift', 'heartbeat', {}) + row(2, 'omega', 'after_superstep', {}) +
+    row(3, 'scout', 'planned', { job: { id: 'J003', kind: 'bugfix', agent: 'fixer', title: 'Fix', token: 'private' } }) +
+    row(4, 'bus', 'published', { type: 'bug.proved', bug: { id: 'B1', title: 'Rounding', expected: '1', actual: '2', token: 'private' } }) +
+    row(5, 'bus', 'published', { type: 'bug.noticed', bug: 'a string bug', job: 'J1' }) +
+    row(6, 'intruder', 'call', {}) + row(7, 'work2', 'x', {}) + row(8, 'sentinel', 'measured', { tests: 12, coverage: 70.5, until: 'not a date', parkedUntil: at(9), prompt: 'private' }) +
+    row(9, 'fixer', 'work2', { files: 3, lines: 40, ok: true, title: wild }) + 'garbage\n' + row(40, 'shift', 'heartbeat', {}))
+  writeFileSync(join(dir, 'morning-report.md'), '# Report\n')
+  writeFileSync(join(dir, 'morning-digest.txt'), 'digest\n')
+  const [crew] = (await state()).crews
+  assert.doesNotMatch(JSON.stringify(crew), /private/)
+  assert.equal(crew.version, 2)
+  assert.equal(crew.id, 'night2')
+  assert.equal(crew.name, 'Corner Shop night')
+  assert.equal(crew.target, 'Corner Shop')
+  assert.deepEqual(crew.pr, { number: 7, url: 'https://github.com/Nishannt-X/TNM.ai/pull/7' })
+  assert.equal(crew.headSha, 'a'.repeat(40))
+  assert.deepEqual(crew.current, { jobId: 'J003', agent: 'fixer', title: 'Make 3 failing tests pass in refunds.mjs', step: 'work2', since: Date.parse(at(20)) })
+  assert.deepEqual(crew.agents.map(a => a.id), ['scout', 'fixer'])
+  assert.equal(crew.agents[1].name.length, 40)
+  assert.equal(crew.agents[1].does.length, 120)
+  assert.equal(crew.agents[1].status, 'working')
+  assert.deepEqual(crew.before, { tests: 10, coverage: 61.5, mutationScore: 0.4, sonarIssues: 9, features: 0, modules: 3, gate: 'ERROR' })
+  assert.deepEqual(crew.now, { tests: null, coverage: 70, mutationScore: null, sonarIssues: 4, features: 2, modules: null, gate: 'OK' })
+  assert.equal(crew.jobs.length, 2)
+  assert.deepEqual(crew.jobs[0].review, { verdict: 'approve', risk: 'low', notes: crew.jobs[0].review.notes })
+  assert.equal(crew.jobs[0].review.notes.length, 300)
+  assert.equal(crew.jobs[0].commit, 'b'.repeat(40))
+  assert.equal(crew.jobs[1].agent, null)
+  assert.equal(crew.jobs[1].title.length, 120)
+  assert.equal(crew.jobs[1].reason.length, 240)
+  assert.equal(crew.jobs[1].commit, null)
+  assert.deepEqual(crew.bugs.map(b => b.id), ['B1', 'B3'])
+  assert.deepEqual(crew.bugs[0].items, [{ title: 'Half cent', expected: '1.00', actual: '0.99' }])
+  assert.equal(crew.bugs[0].foundBy, 'hunter')
+  assert.deepEqual(crew.bugs[1].items, [])
+  assert.equal(crew.stats.tirionCalls, 30)
+  assert.equal(crew.stats.waitedMin, 12)
+  assert.equal(crew.stats.secret, undefined)
+  assert.equal(crew.router, undefined)
+  assert.equal(crew.lastHeartbeat, at(40))
+  assert.equal(crew.silenceMs, 31 * 60000)
+  assert.deepEqual(crew.timeline.map(e => e.role + '/' + e.event), ['shift/start', 'scout/planned', 'bus/published', 'bus/published', 'sentinel/measured', 'fixer/work2'])
+  assert.deepEqual(crew.timeline[0].data, { hours: 6 })
+  assert.deepEqual(crew.timeline[1].data, { job: { id: 'J003', kind: 'bugfix', agent: 'fixer', title: 'Fix' } })
+  assert.deepEqual(crew.timeline[2].data, { type: 'bug.proved', bug: { id: 'B1', title: 'Rounding', expected: '1', actual: '2' } })
+  assert.deepEqual(crew.timeline[3].data, { type: 'bug.noticed', bug: 'a string bug', job: 'J1' })
+  assert.deepEqual(crew.timeline[4].data, { tests: 12, coverage: 70.5, parkedUntil: at(9) })
+  assert.equal(crew.timeline[5].data.title.length, 120)
+  assert.equal(crew.report, '# Report\n')
+  assert.equal(crew.digest, 'digest\n')
+})
+
+test('night crew caps jobs and bugs, keeps the newest, filters links and stays compact', async t => {
+  const { root, state } = await fixture(t)
+  const dir = join(root, 'big')
+  mkdirSync(dir, { recursive: true })
+  const jobs = Array.from({ length: 200 }, (_, i) => ({ id: 'J' + i, agent: 'builder', status: 'accepted', title: 'job ' + i }))
+  const bugs = Array.from({ length: 90 }, (_, i) => ({ id: 'B' + i, status: 'found', title: 'bug ' + i, items: Array.from({ length: 20 }, () => ({ title: 't' })) }))
+  writeFileSync(join(dir, 'crew.json'), nightFile({ jobs, bugs, agents: 'no', current: 'no', pr: { number: 1, url: 'https://evil.example/github.com/pull/1' }, name: '', stats: null }))
+  const [crew] = (await state()).crews
+  assert.equal(crew.jobs.length, 120)
+  assert.equal(crew.jobs[0].id, 'J80')
+  assert.equal(crew.jobs.at(-1).id, 'J199')
+  assert.equal(crew.bugs.length, 60)
+  assert.equal(crew.bugs[0].id, 'B30')
+  assert.ok(crew.bugs.every(b => b.items.length === 6))
+  assert.equal(crew.pr, null)
+  assert.equal(crew.current, null)
+  assert.deepEqual(crew.agents, [])
+  assert.equal(crew.name, 'big')
+  assert.equal(crew.stats.heartbeats, 0)
+  assert.equal(crew.silenceMs, null)
+  assert.equal(crew.lastHeartbeat, null)
+  assert.deepEqual(crew.timeline, [])
+  assert.ok(JSON.stringify(crew).length < 64 * 1024)
+  for (const url of ['http://github.com/a/b', 'https://github.com/', 'https://github.com/a/../b', 'https://github.com/a b/c', 'https://github.com/a/b?x=1', 'https://github.com.evil.example/a']) {
+    writeFileSync(join(dir, 'crew.json'), nightFile({ pr: { number: 2, url } }))
+    assert.equal((await state()).crews[0].pr, null, url)
+  }
+  writeFileSync(join(dir, 'crew.json'), nightFile({ pr: { url: 'https://github.com/a/b/pull/3' }, version: 2 }))
+  assert.deepEqual((await state()).crews[0].pr, { number: null, url: 'https://github.com/a/b/pull/3' })
+})
+
+test('night crews accept crew.json up to 1 MiB and reject larger or linked files', async t => {
+  const { root, state } = await fixture(t)
+  const dir = join(root, 'night')
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(join(dir, 'crew.json'), nightFile({ pad: 'x'.repeat(900 * 1024) }))
+  assert.equal((await state()).crews.length, 1)
+  writeFileSync(join(dir, 'crew.json'), nightFile({ pad: 'x'.repeat(1100 * 1024) }))
+  assert.equal((await state()).crews.length, 0)
+})
+
+test('version 1 crews are unchanged and carry no version', async t => {
+  const { root, state } = await fixture(t)
+  mkdirSync(join(root, 'old'), { recursive: true })
+  writeFileSync(join(root, 'old', 'crew.json'), crewFile({ version: 1 }))
+  const [crew] = (await state()).crews
+  assert.equal(crew.version, undefined)
+  assert.equal(crew.router.usage.calls, 9)
+})
+
+test('/api/patch returns an accepted patch only for safe ids, plain files and the size cap', async t => {
+  const { root, call } = await fixture(t)
+  const jobDir = join(root, 'night', 'jobs', 'J001')
+  mkdirSync(jobDir, { recursive: true })
+  writeFileSync(join(jobDir, 'accepted.patch'), 'diff --git a/shop/a.mjs b/shop/a.mjs\n+x\n')
+  const ok = await call('/api/patch?run=night&job=J001')
+  assert.equal(ok.status, 200)
+  assert.deepEqual(ok.body, { patch: 'diff --git a/shop/a.mjs b/shop/a.mjs\n+x\n' })
+  assert.equal(ok.headers['cache-control'], 'no-store')
+  for (const path of ['/api/patch?run=..&job=J001', '/api/patch?run=night&job=..%2F..', '/api/patch?run=night', '/api/patch?job=J001', '/api/patch?run=&job=J001',
+    '/api/patch?run=night&run=night&job=J001', '/api/patch?run=night&job=J001&job=J001', '/api/patch?run=a%2Fb&job=J001', `/api/patch?run=${'x'.repeat(81)}&job=J001`]) {
+    const bad = await call(path)
+    assert.equal(bad.status, 400, path)
+    assert.equal(bad.body.error, 'Invalid run or job')
+  }
+  assert.equal((await call('/api/patch?run=night&job=J404')).status, 404)
+  assert.equal((await call('/api/patch?run=nothing&job=J001')).status, 404)
+  assert.equal((await call('/api/patch')).status, 404)
+  assert.equal((await call('/api/patch?run=night&job=J001', undefined, { host: 'localhost' })).status, 403)
+  // links: the patch file, the job folder, the jobs folder and the run folder must all be real
+  const other = join(root, 'other')
+  mkdirSync(join(other, 'jobs', 'J002'), { recursive: true })
+  writeFileSync(join(other, 'jobs', 'J002', 'real.patch'), 'secret')
+  symlinkSync(join(other, 'jobs', 'J002', 'real.patch'), join(other, 'jobs', 'J002', 'accepted.patch'))
+  assert.equal((await call('/api/patch?run=other&job=J002')).status, 404)
+  symlinkSync(jobDir, join(root, 'night', 'jobs', 'J009'))
+  assert.equal((await call('/api/patch?run=night&job=J009')).status, 404)
+  mkdirSync(join(root, 'third'), { recursive: true })
+  symlinkSync(join(root, 'night', 'jobs'), join(root, 'third', 'jobs'))
+  assert.equal((await call('/api/patch?run=third&job=J001')).status, 404)
+  symlinkSync(join(root, 'night'), join(root, 'alias'))
+  assert.equal((await call('/api/patch?run=alias&job=J001')).status, 404)
+  // size cap: 256 KiB passes, one byte more is refused; invalid UTF-8 and folders are refused
+  writeFileSync(join(jobDir, 'accepted.patch'), 'p'.repeat(256 * 1024))
+  assert.equal((await call('/api/patch?run=night&job=J001')).body.patch.length, 256 * 1024)
+  writeFileSync(join(jobDir, 'accepted.patch'), 'p'.repeat(256 * 1024 + 1))
+  assert.equal((await call('/api/patch?run=night&job=J001')).status, 404)
+  writeFileSync(join(jobDir, 'accepted.patch'), Buffer.from([0xff, 0xfe, 0x41]))
+  assert.equal((await call('/api/patch?run=night&job=J001')).status, 404)
+  rmSync(join(jobDir, 'accepted.patch'))
+  mkdirSync(join(jobDir, 'accepted.patch'))
+  assert.equal((await call('/api/patch?run=night&job=J001')).status, 404)
+})
+
+test('POST to /api/patch is refused and the night UI modules are served as JavaScript', async t => {
+  const { call, root } = await fixture(t)
+  assert.equal((await call('/api/patch?run=a&job=b', {})).status, 404)
+  const cwd = resolve(root, '..')
+  mkdirSync(join(cwd, 'src', 'ui'), { recursive: true })
+  for (const name of ['night-format.js', 'night-view.js']) writeFileSync(join(cwd, 'src', 'ui', name), '// ' + name + '\n')
+  for (const name of ['night-format.js', 'night-view.js']) {
+    const asset = await call('/' + name)
+    assert.equal(asset.status, 200)
+    assert.match(asset.headers['content-type'], /^text\/javascript/)
+    assert.equal(asset.text, '// ' + name + '\n')
+  }
+})
+
+// ---------- Night rules: the Contract Keeper, sanitized contracts and the decision route ----------
+
+const rule = (id, extra = {}) => ({
+  id, status: 'proposed', title: 'Rule ' + id, rule: 'Refunds are rounded once.', why: 'A cent was lost.', module: 'shop/refunds.mjs', testFile: 'test/shop-contract-a.test.mjs',
+  testSource: 'private test source', memoryId: 'private-memory', proof: 'Fails on old code.', run: 'night2', jobId: 'J013', bugId: 'B1', commits: {}, proposedAt: at(5), decidedAt: null, note: null,
+  ...extra
+})
+
+function registry(root, list, decisions = undefined) {
+  const dir = join(root, '.contracts')
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(join(dir, 'contracts.json'), JSON.stringify(list))
+  if (decisions) writeFileSync(join(dir, 'decisions.json'), JSON.stringify(decisions))
+  return dir
+}
+
+function nightRun(root, name = 'night2', extra = {}) {
+  const dir = join(root, name)
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(join(dir, 'crew.json'), nightFile(extra))
+  return dir
+}
+
+test('the Contract Keeper is an allowed agent and its events keep their typed data', async t => {
+  const { root, state } = await fixture(t)
+  const dir = nightRun(root, 'night2', { agents: [{ id: 'keeper', name: 'Contract Keeper', status: 'waiting', metric: '1 rule drafted', doing: 'x' }, { id: 'keeper', name: 'again' }], jobs: [{ id: 'J013', kind: 'contract', agent: 'keeper', status: 'accepted', title: 'Rule', commit: null }] })
+  writeFileSync(join(dir, 'night-shift.jsonl'),
+    row(1, 'bus', 'published', { type: 'contract.proposed', title: 'Refunds round once', summary: 'Needs your approval', token: 'private' }) +
+    row(2, 'keeper', 'approved', { title: 'Refunds round once' }) + row(3, 'keeper', 'rejected', { title: 'Other', token: 'private' }) + row(4, 'keeper', 'enforced', { title: 'Refunds round once' }) +
+    row(5, 'keeper', 'work1', { files: 1, title: 'Rule' }) + row(6, 'scout', 'sonar_scan', { issues: 4, gate: 'ERROR', prompt: 'private' }) +
+    row(7, 'shift', 'waiting', { kind: 'rate_limit', until: at(30), reason: 'busy' }) + row(8, 'release', 'accepted', { title: 'Refund requests', job: 'J001' }))
+  const [crew] = (await state()).crews
+  assert.doesNotMatch(JSON.stringify(crew), /private/)
+  assert.deepEqual(crew.agents.map(a => [a.id, a.status, a.metric]), [['keeper', 'waiting', '1 rule drafted']])
+  assert.equal(crew.jobs[0].agent, 'keeper')
+  assert.equal(crew.jobs[0].kind, 'contract')
+  assert.deepEqual(crew.timeline.map(e => e.role + '/' + e.event), ['bus/published', 'keeper/approved', 'keeper/rejected', 'keeper/enforced', 'keeper/work1', 'scout/sonar_scan', 'shift/waiting', 'release/accepted'])
+  assert.deepEqual(crew.timeline[0].data, { type: 'contract.proposed', title: 'Refunds round once', summary: 'Needs your approval' })
+  assert.deepEqual(crew.timeline[1].data, { title: 'Refunds round once' })
+  assert.deepEqual(crew.timeline[4].data, { files: 1, title: 'Rule' })
+  assert.deepEqual(crew.timeline[5].data, { issues: 4, gate: 'ERROR' })
+  assert.deepEqual(crew.timeline[6].data, { kind: 'rate_limit', until: at(30), reason: 'busy' })
+  assert.deepEqual(crew.timeline[7].data, { title: 'Refund requests', job: 'J001' })
+})
+
+test('contracts are sanitized, capped at 40, and fresh decisions show before the supervisor syncs', async t => {
+  const { root, state } = await fixture(t)
+  const sha = 'a'.repeat(40)
+  nightRun(root, 'night2', {
+    contracts: [rule('C1'), rule('C2', { status: 'approved', commits: { night2: sha, '../x': sha, bad: 'zzz', night3: 'b'.repeat(7) }, decidedAt: at(9) }),
+      { id: '../C3', status: 'proposed' }, 'bad', null, rule('C4', { status: 'weird' }), rule('C5', { title: wild, rule: wild, why: wild, note: wild, proof: wild, module: wild, testFile: wild, bugId: wild, token: 'private' }),
+      rule('C6', { run: '../x', jobId: 'bad id', proposedAt: 'not a date', commits: 'no' })]
+  })
+  registry(root, [rule('C1'), rule('C2', { status: 'approved' }), rule('C5')], { C1: { status: 'approved', at: at(40) }, C5: { status: 'maybe', at: at(41) } })
+  const body = await state()
+  const [crew] = body.crews
+  assert.doesNotMatch(JSON.stringify(body), /private/)
+  assert.deepEqual(crew.contracts.map(c => [c.id, c.status]), [['C1', 'approved'], ['C2', 'approved'], ['C5', 'proposed'], ['C6', 'proposed']])
+  assert.equal(crew.contracts[0].decidedAt, at(40))
+  assert.deepEqual(crew.contracts[1].commits, { night2: sha, night3: 'b'.repeat(7) })
+  assert.equal(crew.contracts[1].decidedAt, at(9))
+  assert.deepEqual(Object.keys(crew.contracts[0]).sort(), ['bugId', 'commits', 'decidedAt', 'id', 'jobId', 'module', 'note', 'proof', 'proposedAt', 'rule', 'run', 'status', 'testFile', 'title', 'why'])
+  const big = crew.contracts[2]
+  assert.deepEqual([big.title.length, big.rule.length, big.why.length, big.note.length, big.proof.length, big.module.length, big.testFile.length, big.bugId.length], [120, 400, 400, 300, 200, 80, 200, 40])
+  assert.deepEqual([crew.contracts[3].run, crew.contracts[3].jobId, crew.contracts[3].proposedAt, crew.contracts[3].commits], [null, null, null, {}])
+  // the same rules across every night, with the decisions applied
+  assert.deepEqual(body.nightContracts.map(c => [c.id, c.status, c.decidedAt]), [['C1', 'approved', at(40)], ['C2', 'approved', null], ['C5', 'proposed', null]])
+  assert.equal(body.nightContracts[0].testSource, undefined)
+  assert.equal(body.nightContracts[0].memoryId, undefined)
+
+  const many = Array.from({ length: 55 }, (_, i) => rule('R' + i))
+  nightRun(root, 'night2', { contracts: many })
+  registry(root, many)
+  const capped = await state()
+  assert.equal(capped.crews[0].contracts.length, 40)
+  assert.equal(capped.crews[0].contracts[0].id, 'R15')
+  assert.equal(capped.nightContracts.length, 40)
+  assert.equal(capped.nightContracts.at(-1).id, 'R54')
+  nightRun(root, 'night2', { contracts: 'no' })
+  assert.deepEqual((await state()).crews[0].contracts, [])
+})
+
+test('the registry is optional, must be a plain folder and never breaks the state', async t => {
+  const { root, state } = await fixture(t)
+  nightRun(root, 'night2', { contracts: [rule('C1')] })
+  assert.deepEqual((await state()).nightContracts, [])
+  assert.equal((await state()).crews[0].contracts[0].status, 'proposed')
+  const dir = registry(root, [rule('C1')])
+  writeFileSync(join(dir, 'decisions.json'), 'null')
+  assert.deepEqual((await state()).nightContracts, [])
+  writeFileSync(join(dir, 'decisions.json'), '{')
+  assert.equal((await state()).nightContracts.length, 1)
+  writeFileSync(join(dir, 'contracts.json'), '{"not":"a list"}')
+  assert.deepEqual((await state()).nightContracts, [])
+  rmSync(dir, { recursive: true })
+  const real = join(root, 'real')
+  mkdirSync(real)
+  writeFileSync(join(real, 'contracts.json'), JSON.stringify([rule('C1')]))
+  symlinkSync(real, dir)
+  assert.deepEqual((await state()).nightContracts, [])
+  assert.equal((await state()).crews[0].contracts[0].status, 'proposed')
+})
+
+test('POST /api/night/contract decides a waiting rule once, with the same protections as the other routes', async t => {
+  const { root, call, state } = await fixture(t)
+  const send = (body, headers) => call('/api/night/contract', body, headers)
+  assert.equal((await send({ id: 'C1', status: 'approved' })).status, 404)
+  const dir = registry(root, [rule('C1'), rule('C2'), rule('C3', { status: 'approved' }), rule('C4', { status: 'rejected' })])
+  for (const body of [{}, { id: 'C1' }, { status: 'approved' }, { id: 'C1', status: 'maybe' }, { id: 'C1', status: 'proposed' }, { id: '../C1', status: 'approved' }, { id: 7, status: 'approved' },
+    { id: 'C1', status: 'approved', extra: 1 }, { id: '', status: 'approved' }, { id: 'x'.repeat(81), status: 'approved' }, { id: 'C1', status: ['approved'] }]) {
+    assert.equal((await send(body)).status, 400, JSON.stringify(body))
+  }
+  assert.equal((await send({ id: 'C9', status: 'approved' })).status, 404)
+  assert.equal((await send({ id: 'C3', status: 'rejected' })).status, 409)
+  assert.equal((await send({ id: 'C4', status: 'approved' })).body.error, 'This rule was already rejected')
+  const ok = await send({ id: 'C1', status: 'approved' })
+  assert.deepEqual([ok.status, ok.body], [200, { id: 'C1', status: 'approved' }])
+  assert.equal(ok.headers['cache-control'], 'no-store')
+  assert.equal(JSON.parse(readFileSync(join(dir, 'decisions.json'), 'utf8')).C1.status, 'approved')
+  // the click shows at once
+  assert.deepEqual((await state()).nightContracts.map(c => [c.id, c.status]), [['C1', 'approved'], ['C2', 'proposed'], ['C3', 'approved'], ['C4', 'rejected']])
+  assert.equal((await send({ id: 'C1', status: 'rejected' })).status, 409)
+  assert.equal((await send({ id: 'C1', status: 'approved' })).body.error, 'This rule was already approved')
+  assert.deepEqual((await send({ id: 'C2', status: 'rejected' })).body, { id: 'C2', status: 'rejected' })
+  // the usual boundaries: host, origin, content type, method, size, JSON
+  assert.equal((await send({ id: 'C2', status: 'approved' }, { host: 'localhost' })).status, 403)
+  assert.equal((await send({ id: 'C2', status: 'approved' }, { origin: 'http://evil.example' })).status, 403)
+  assert.equal((await send({ id: 'C2', status: 'approved' }, { 'content-type': 'text/plain' })).status, 415)
+  assert.equal((await send('not json')).status, 400)
+  assert.equal((await send([])).status, 400)
+  assert.equal((await send({ id: 'C2', status: 'approved', pad: 'x'.repeat(5000) })).status, 413)
+  assert.equal((await call('/api/night/contract')).status, 404)
+  // a decision file that cannot be written leaves the rule waiting
+  const jam = registry(root, [rule('C7')])
+  rmSync(join(jam, 'decisions.json'))
+  mkdirSync(join(jam, 'decisions.json'))
+  const jammed = await send({ id: 'C7', status: 'approved' })
+  assert.deepEqual([jammed.status, jammed.body.error], [409, 'The rule could not be decided'])
+  // a linked folder is not a registry
+  rmSync(jam, { recursive: true })
+  const real = join(root, 'real')
+  mkdirSync(real)
+  writeFileSync(join(real, 'contracts.json'), JSON.stringify([rule('C8')]))
+  symlinkSync(real, jam)
+  assert.equal((await send({ id: 'C8', status: 'approved' })).status, 404)
+})
+
+test('every module the page imports is served', async t => {
+  const { call, root } = await fixture(t)
+  cpSync('src/ui', resolve(root, '../src/ui'), { recursive: true })
+  const seen = new Set()
+  const queue = ['app.js']
+  while (queue.length) {
+    const name = queue.pop()
+    if (seen.has(name)) continue
+    seen.add(name)
+    const response = await call('/' + name).catch(error => ({ status: 'unreadable: ' + error.message, text: '' }))
+    assert.equal(response.status, 200, name + ' is imported by the page but not served')
+    for (const match of response.text.matchAll(/from '\.\/([\w-]+\.js)'/g)) queue.push(match[1])
+  }
+  assert.ok(seen.size > 6)
 })
