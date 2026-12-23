@@ -3,9 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#101113">
+<meta name="theme-color" content="#0d1216">
 <title>TNM.ai · Night shift</title>
 <link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/design.css">
 <script type="module" src="/app.js"></script>
 </head>
 <body>
@@ -16,6 +17,7 @@
 </div></header>
 <div id="offline" hidden role="alert">Connection lost. Retrying the local server…</div>
 <main class="wrap" id="main"><p>Reading shift history…</p></main>
+<aside id="drawer" role="dialog" aria-labelledby="drawerTitle" hidden></aside>
 <dialog aria-labelledby="dialogTitle"></dialog>
 <div id="notice" role="status"></div>
 </body></html>

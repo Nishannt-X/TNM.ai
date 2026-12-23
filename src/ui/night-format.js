@@ -482,34 +482,7 @@ export function proofFacts(crew, now) {
   ]
 }
 
-// ---------- Workflow: how work moves between the nine agents ----------
-
-// The six makers in reading order: two columns, three rows.
-export const MAKERS = ['builder', 'hunter', 'fixer', 'keeper', 'sonar', 'mutation']
-// Drawing space of the workflow lines: x runs 0 to 1000 across the board, y is in pixels.
-export const FLOW_SIZE = { width: 1000, height: 604 }
-
-const arrowAt = (dir, x, y) => ({
-  right: [[x, y], [x - 8, y - 5], [x - 8, y + 5]],
-  down: [[x, y], [x - 4.5, y - 9], [x + 4.5, y - 9]],
-  up: [[x, y], [x - 4.5, y + 9], [x + 4.5, y + 9]]
-})[dir].map(point => point.join(',')).join(' ')
-
-const route = (points, dir, labelAt = null) => ({ d: 'M' + points.map(point => point.join(' ')).join(' L'), arrow: arrowAt(dir, ...points.at(-1)), labelAt })
-
-const nameOf = id => (id === 'makers' ? 'the makers' : agentInfo(id).name)
-
-// Four forward steps and four paths that carry work back or sideways.
-export const FLOW_EDGES = [
-  { id: 'scout-makers', from: 'scout', to: 'makers', kind: 'forward', label: '', ...route([[120, 302], [145, 302]], 'right') },
-  { id: 'makers-reviewer', from: 'makers', to: 'reviewer', kind: 'forward', label: '', ...route([[565, 302], [590, 302]], 'right') },
-  { id: 'reviewer-sentinel', from: 'reviewer', to: 'sentinel', kind: 'forward', label: '', ...route([[710, 302], [735, 302]], 'right') },
-  { id: 'sentinel-branch', from: 'sentinel', to: 'branch', kind: 'forward', label: '', ...route([[855, 302], [880, 302]], 'right') },
-  { id: 'hunter-fixer', from: 'hunter', to: 'fixer', kind: 'return', label: 'failing test', ...route([[470, 200], [470, 216], [240, 216], [240, 232]], 'down', [355, 216]) },
-  { id: 'fixer-keeper', from: 'fixer', to: 'keeper', kind: 'return', label: 'new rule', ...route([[320, 302], [390, 302]], 'right', [355, 284]) },
-  { id: 'sentinel-scout', from: 'sentinel', to: 'scout', kind: 'return', label: 'new scan', ...route([[795, 196], [795, 22], [60, 22], [60, 196]], 'down', [428, 22]) },
-  { id: 'reviewer-makers', from: 'reviewer', to: 'makers', kind: 'return', label: 'sent back', ...route([[650, 408], [650, 582], [355, 582], [355, 560]], 'up', [502, 582]) }
-]
+// ---------- Where the work is right now ----------
 
 // The path the work is on right now.
 export function activePath(crew, now) {
@@ -529,28 +502,6 @@ export function activePath(crew, now) {
   if (last?.role === 'sentinel' && last.event === 'pushed') return { edges: ['sentinel-branch'], agent: 'sentinel' }
   if (last?.role === 'scout' || (crew.agents ?? []).some(agent => agent.id === 'scout' && agent.status === 'working')) return { edges: ['sentinel-scout'], agent: 'scout' }
   return none
-}
-
-export function workflow(crew, now) {
-  const board = new Map(agentBoard(crew).map(card => [card.id, card]))
-  const active = activePath(crew, now)
-  const node = id => ({ ...board.get(id), lit: board.get(id).working || active.agent === id })
-  const changes = changeJobs(crew).length
-  return {
-    start: node('scout'),
-    makers: MAKERS.map(node),
-    review: node('reviewer'),
-    guard: node('sentinel'),
-    end: {
-      id: 'branch', name: 'Night branch', big: String(changes), unit: changes === 1 ? 'accepted change' : 'accepted changes',
-      branch: words(crew.branch), pr: crew.pr ? { label: heroInfo(crew, now).prLabel, url: crew.pr.url } : null
-    },
-    edges: FLOW_EDGES.map(edge => ({
-      ...edge, active: active.edges.includes(edge.id), legend: `${nameOf(edge.from)} to ${nameOf(edge.to)}: ${edge.label}`
-    })),
-    returns: FLOW_EDGES.filter(edge => edge.kind === 'return').map(edge => ({ id: edge.id, active: active.edges.includes(edge.id), text: `${nameOf(edge.from)} to ${nameOf(edge.to)}: ${edge.label}` })),
-    active
-  }
 }
 
 // An agent id from a hash such as #crew/night2/fixer, or null.
