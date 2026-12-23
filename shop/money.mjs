@@ -43,27 +43,27 @@ export function allocate(cents, weights) {
       throw new ShopError('BAD_WEIGHTS', 'weights must be non-negative numbers')
     }
   }
-  const total = weights.reduce((sum, w) => sum + w, 0)
-  if (total <= 0) throw new ShopError('BAD_WEIGHTS', 'weights must not all be zero')
+  // Exact integer arithmetic: float sums and products can overflow or carry
+  // noise that breaks the earliest-index tie rule. Every weight becomes an
+  // exact fraction over a power of ten; scale them all to the largest one.
+  const fractions = weights.map((w) => decimalFraction(w))
+  const common = fractions.reduce((max, f) => (f.den > max ? f.den : max), 1n)
+  const scaledWeights = fractions.map((f) => f.num * (common / f.den))
+  const total = scaledWeights.reduce((sum, w) => sum + w, 0n)
+  if (total <= 0n) throw new ShopError('BAD_WEIGHTS', 'weights must not all be zero')
 
   const parts = []
   const remainders = []
-  for (const w of weights) {
-    const exact = cents * w
-    let whole = Math.floor(exact / total)
-    let rest = exact - whole * total
-    if (rest < 0) {
-      whole -= 1
-      rest += total
-    }
-    parts.push(whole)
-    remainders.push(rest)
+  for (const w of scaledWeights) {
+    const exact = BigInt(cents) * w
+    parts.push(Number(exact / total))
+    remainders.push(exact % total)
   }
   let leftover = cents - parts.reduce((sum, p) => sum + p, 0)
   const order = weights
     .map((w, index) => index)
     .filter((index) => weights[index] > 0)
-    .sort((a, b) => remainders[b] - remainders[a] || a - b)
+    .sort((a, b) => (remainders[a] === remainders[b] ? a - b : remainders[a] > remainders[b] ? -1 : 1))
   for (let i = 0; leftover > 0; i = (i + 1) % order.length) {
     parts[order[i]] += 1
     leftover -= 1
@@ -71,10 +71,17 @@ export function allocate(cents, weights) {
   return parts
 }
 
+function groupThousands(digits) {
+  const head = digits.length % 3 || 3
+  const groups = [digits.slice(0, head)]
+  for (let i = head; i < digits.length; i += 3) groups.push(digits.slice(i, i + 3))
+  return groups.join(',')
+}
+
 export function format(cents) {
   if (!Number.isSafeInteger(cents)) throw new ShopError('BAD_AMOUNT', 'cents must be an integer')
   const abs = Math.abs(cents)
-  const dollars = String(Math.floor(abs / 100)).replace(/\B(?=(\d{3})+(?!\d))/g, ',')
+  const dollars = groupThousands(String(Math.floor(abs / 100)))
   const rest = String(abs % 100).padStart(2, '0')
   return `${cents < 0 ? '-' : ''}$${dollars}.${rest}`
 }
