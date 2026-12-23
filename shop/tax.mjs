@@ -1,5 +1,5 @@
 import { ShopError } from './errors.mjs'
-import { roundHalfUp } from './money.mjs'
+import { decimalFraction } from './money.mjs'
 
 // rate is a fraction, e.g. 0.0825 for 8.25%.
 export function taxFor(lines, rate) {
@@ -13,5 +13,6 @@ export function taxFor(lines, rate) {
     }
     if (line.taxable) taxable += line.amount
   }
-  return roundHalfUp(taxable * rate)
+  const { num, den } = decimalFraction(rate)
+  return Number((2n * BigInt(taxable) * num + den) / (2n * den))
 }

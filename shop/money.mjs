@@ -4,9 +4,20 @@ function isCents(value) {
   return Number.isSafeInteger(value) && value >= 0
 }
 
-// Half up, with a tiny tolerance for binary floating point noise.
+// Half up: exact halves go up, anything below a half goes down.
 export function roundHalfUp(value) {
-  return Math.floor(value + 0.5 + 1e-9)
+  return Math.floor(value + 0.5)
+}
+
+// A non-negative finite number as an exact fraction of its shortest decimal
+// form, so binary floating point noise cannot move a result across a half.
+export function decimalFraction(value) {
+  const match = /^(\d+)(?:\.(\d+))?(?:e([+-]?\d+))?$/.exec(String(value))
+  const fraction = match[2] ?? ''
+  const exponent = Number(match[3] ?? 0) - fraction.length
+  const digits = BigInt(match[1] + fraction)
+  if (exponent >= 0) return { num: digits * 10n ** BigInt(exponent), den: 1n }
+  return { num: digits, den: 10n ** BigInt(-exponent) }
 }
 
 export function percentOf(cents, percent) {
@@ -14,7 +25,9 @@ export function percentOf(cents, percent) {
   if (typeof percent !== 'number' || !Number.isFinite(percent) || percent < 0 || percent > 100) {
     throw new ShopError('BAD_AMOUNT', 'percent must be between 0 and 100')
   }
-  return roundHalfUp((cents * percent) / 100)
+  const { num, den } = decimalFraction(percent)
+  const scaled = 100n * den
+  return Number((2n * BigInt(cents) * num + scaled) / (2n * scaled))
 }
 
 export function allocate(cents, weights) {
