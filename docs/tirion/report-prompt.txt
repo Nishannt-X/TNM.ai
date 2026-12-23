@@ -1,0 +1,18 @@
+You are building TNM.ai (Node 24 ESM, no semicolons, 2-space indent, small functions, no new dependencies). Work only inside the current directory. Do not run any git command, do not touch runs/ or node_modules, and do not start servers.
+
+Goal: a clean "Morning report" tab in the web console that a person opens after the night shift. Read src/ui/app.js, src/ui/crew-view.js, src/ui/crew-format.js, src/ui/style.css, src/console.mjs (the crews entries returned by state(): stats, bus, patrol, sonar, tests, report, digest, timeline, lastHeartbeat, ended, started, deadline) and the existing tests first.
+
+1. In app.js rename the nav label 'Reports' to 'Morning report'. Keep the route name `reports` so old links work.
+2. The reports page (no id) renders, using DOM nodes only (never innerHTML for this new view), a new exported function renderMorningPage(doc, { crews, id, queue, now }) in src/ui/crew-view.js. It picks the crew with pickCrew. Sections, in order:
+   a. Header: run name, status (Shift complete / Running, with time left / Stopped early), started and ended times, and a one-line verdict computed by a new pure helper morningVerdict(crew) in crew-format.js, for example "6.0 h unattended, 0 silent gaps over 6 min, 1 restart, 8 drafts ready".
+   b. KPI tiles: drafts ready, held, handoffs between agents, baskets audited and mismatches, Tirion calls, restarts survived.
+   c. "Ready for your approval": the existing renderQueue filtered to this run's pending_approval items, with Patch / Approve / Reject working exactly as they do today (reuse the existing wiring in app.js).
+   d. "What went wrong": held and deferred items with their reason, failed handoffs, errors, restarts. If there are none, say "Nothing went wrong tonight."
+   e. "How the agents handed off work": one line per bus loop from crew.bus.recent plus counts by type.
+   f. "Proof it ran unattended": observed hours, longest silence in minutes, heartbeats, restarts and downtime, from crew.stats.
+   g. Buttons: Copy digest, Download morning-report.md (reuse the existing behaviour), and the full rendered morning report in a <details> closed by default.
+3. Keep the old patrol run list, but move it below everything, inside <details><summary>Earlier single-run reports (N)</summary>, closed by default. The /#reports/<id> report detail pages must keep working.
+4. Style it so it looks polished in the existing night theme, readable at 375 px wide, with no horizontal scrolling.
+5. Tests: unit tests for morningVerdict, and renderMorningPage tests in test/crew-view.test.mjs using the existing fake DOM, which fails on innerHTML. Cover a finished crew, a running crew, a stopped crew, no crews, and a crew with no problems.
+
+Finish by running: node --test --test-reporter=tap test/*.test.mjs ; npm run lint ; npm run build. Fix anything that fails. End with a short summary of the files changed and the results.
