@@ -40,3 +40,41 @@ test('invalid coupons are rejected with a reason', () => {
   ])
   assert.equal(result.discount, 50)
 })
+
+const reasonsFor = (coupon, options = { now: 100 }) => {
+  const result = applyCoupons(cart, catalog, [{ code: 'C', type: 'fixed', value: 100, ...coupon }], options)
+  return { applied: result.applied, rejected: result.rejected, discount: result.discount }
+}
+
+test('startsAt is inclusive and open when missing', () => {
+  assert.deepEqual(reasonsFor({ startsAt: 100 }), { applied: ['C'], rejected: [], discount: 100 })
+  assert.deepEqual(reasonsFor({ startsAt: 50 }), { applied: ['C'], rejected: [], discount: 100 })
+  assert.deepEqual(reasonsFor({ startsAt: 101 }).rejected, [{ code: 'C', reason: 'NOT_STARTED' }])
+  assert.deepEqual(reasonsFor({}), { applied: ['C'], rejected: [], discount: 100 })
+})
+
+test('endsAt is exclusive and open when missing', () => {
+  assert.deepEqual(reasonsFor({ endsAt: 101 }), { applied: ['C'], rejected: [], discount: 100 })
+  assert.deepEqual(reasonsFor({ endsAt: 500 }), { applied: ['C'], rejected: [], discount: 100 })
+  assert.deepEqual(reasonsFor({ endsAt: 100 }).rejected, [{ code: 'C', reason: 'EXPIRED' }])
+  assert.deepEqual(reasonsFor({ endsAt: 99 }).rejected, [{ code: 'C', reason: 'EXPIRED' }])
+})
+
+test('minSubtotal is compared with the exact cart subtotal (2000)', () => {
+  assert.deepEqual(reasonsFor({ minSubtotal: 2000 }), { applied: ['C'], rejected: [], discount: 100 })
+  assert.deepEqual(reasonsFor({ minSubtotal: 1999 }), { applied: ['C'], rejected: [], discount: 100 })
+  assert.deepEqual(reasonsFor({ minSubtotal: 0 }), { applied: ['C'], rejected: [], discount: 100 })
+  assert.deepEqual(reasonsFor({ minSubtotal: 2001 }).rejected, [{ code: 'C', reason: 'MIN_SUBTOTAL' }])
+})
+
+test('maxUses allows uses strictly below the limit', () => {
+  assert.deepEqual(reasonsFor({ maxUses: 1 }), { applied: ['C'], rejected: [], discount: 100 })
+  assert.deepEqual(reasonsFor({ maxUses: 1 }, { now: 100, uses: {} }).applied, ['C'])
+  assert.deepEqual(reasonsFor({ maxUses: 3 }, { now: 100, uses: { c: 2 } }).applied, ['C'])
+  assert.deepEqual(reasonsFor({ maxUses: 3 }, { now: 100, uses: { c: 3 } }).rejected, [
+    { code: 'C', reason: 'USED_UP' }
+  ])
+  assert.deepEqual(reasonsFor({ maxUses: 3 }, { now: 100, uses: { c: 4 } }).rejected, [
+    { code: 'C', reason: 'USED_UP' }
+  ])
+})
