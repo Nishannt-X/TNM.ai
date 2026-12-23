@@ -40,3 +40,40 @@ test('invalid coupons are rejected with a reason', () => {
   ])
   assert.equal(result.discount, 50)
 })
+
+const applyOne = (coupon, options = { now: 100 }) => applyCoupons(cart, catalog, [coupon], options)
+const fixed = (extra) => ({ code: 'X', type: 'fixed', value: 50, ...extra })
+
+test('startsAt is inclusive and a started coupon is valid', () => {
+  assert.deepEqual(applyOne(fixed({ startsAt: 100 })), { discount: 50, applied: ['X'], rejected: [] })
+  assert.deepEqual(applyOne(fixed({ startsAt: 50 })), { discount: 50, applied: ['X'], rejected: [] })
+  assert.deepEqual(applyOne(fixed({ startsAt: 101 })).rejected, [{ code: 'X', reason: 'NOT_STARTED' }])
+  assert.equal(applyOne(fixed({ startsAt: 101 })).discount, 0)
+})
+
+test('endsAt is exclusive and an unexpired coupon is valid', () => {
+  assert.deepEqual(applyOne(fixed({ endsAt: 101 })), { discount: 50, applied: ['X'], rejected: [] })
+  assert.deepEqual(applyOne(fixed({ endsAt: 500 })), { discount: 50, applied: ['X'], rejected: [] })
+  assert.deepEqual(applyOne(fixed({ endsAt: 100 })).rejected, [{ code: 'X', reason: 'EXPIRED' }])
+  assert.deepEqual(applyOne(fixed({ endsAt: 99 })).rejected, [{ code: 'X', reason: 'EXPIRED' }])
+})
+
+test('minSubtotal is checked against the exact cart subtotal', () => {
+  assert.deepEqual(applyOne(fixed({ minSubtotal: 2000 })), { discount: 50, applied: ['X'], rejected: [] })
+  assert.deepEqual(applyOne(fixed({ minSubtotal: 1999 })), { discount: 50, applied: ['X'], rejected: [] })
+  assert.deepEqual(applyOne(fixed({ minSubtotal: 1 })), { discount: 50, applied: ['X'], rejected: [] })
+  assert.deepEqual(applyOne(fixed({ minSubtotal: 2001 })).rejected, [{ code: 'X', reason: 'MIN_SUBTOTAL' }])
+})
+
+test('maxUses allows fewer uses than the limit and rejects at the limit', () => {
+  const ok = { discount: 50, applied: ['X'], rejected: [] }
+  assert.deepEqual(applyOne(fixed({ maxUses: 1 })), ok)
+  assert.deepEqual(applyOne(fixed({ maxUses: 2 }), { now: 100, uses: { x: 1 } }), ok)
+  assert.deepEqual(applyOne(fixed({ maxUses: 2 }), { now: 100, uses: { OTHER: 5 } }), ok)
+  assert.deepEqual(applyOne(fixed({ maxUses: 2 }), { now: 100, uses: { x: 2 } }).rejected, [
+    { code: 'X', reason: 'USED_UP' }
+  ])
+  assert.deepEqual(applyOne(fixed({ maxUses: 2 }), { now: 100, uses: { x: 3 } }).rejected, [
+    { code: 'X', reason: 'USED_UP' }
+  ])
+})
