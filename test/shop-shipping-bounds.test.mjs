@@ -8,6 +8,13 @@ test('a tiny positive weight is valid and costs the base price', () => {
   assert.equal(quoteShipping({ subtotal: 100, weightGrams: 1, express: true }), 1000)
 })
 
+test('the smallest positive weights underflow weight/1000 but still cost the base price', () => {
+  for (const weightGrams of [5e-324, 1e-322, 2e-321]) {
+    assert.equal(quoteShipping({ subtotal: 0, weightGrams }), 500, `weight ${weightGrams}`)
+    assert.equal(quoteShipping({ subtotal: 0, weightGrams, express: true }), 1000, `express ${weightGrams}`)
+  }
+})
+
 test('zero, negative, non-finite and non-number weights are BAD_WEIGHT', () => {
   const bad = [0, -0, -1, -1000, NaN, Infinity, -Infinity, '500', '', null, undefined, true, [], {}]
   for (const weightGrams of bad) {
