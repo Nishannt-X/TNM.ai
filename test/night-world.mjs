@@ -29,3 +29,5 @@ export function world() {
   }
   return { root, git, deps, dir, read: name => readFileSync(join(root, 'runs/n1', name), 'utf8'), clean: () => rmSync(root, { recursive: true, force: true }) }
 }
+
+export const FLAGS = ['n1', '--hours', '0.0006', '--heartbeat-ms', '300', '--lanes', '1']

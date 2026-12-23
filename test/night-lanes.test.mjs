@@ -36,7 +36,7 @@ test('makers work side by side, an agent takes one package at a time, and a wait
   }
   writeFileSync(join(w.dir, 'shop/backlog.json'), JSON.stringify([1, 2, 3].map(i => ({ id: 'SHOP-' + i, title: 'Item ' + i, module: `shop/item${i}.mjs`, criteria: [] }))))
   try {
-    const state = await runNight(['n1', '--hours', '0.0006', '--heartbeat-ms', '300', '--no-push'], { ...w.deps, sleep: pause, runPackage })
+    const state = await runNight(['n1', '--hours', '0.0012', '--heartbeat-ms', '300', '--no-push'], { ...w.deps, sleep: pause, runPackage })
     assert.deepEqual([...seen.slice(0, 2)].sort(), ['builder', 'mutation'])
     assert.equal(seen.filter(agent => agent === 'builder').length, 3)
     assert.ok(most >= 2 && most <= 5, 'at once: ' + most)

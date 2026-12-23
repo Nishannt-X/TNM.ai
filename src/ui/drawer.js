@@ -6,7 +6,7 @@ const RECENT = 6
 
 // Purpose and proof in plain words. These describe the rules the supervisor enforces (src/checks.mjs).
 export const PURPOSE = {
-  scout: ['Scout reads the backlog, the SonarQube scan, the test scores and the open bugs, then chooses the most useful job and says why.', 'It can only choose from jobs that a real signal created. A confirmed bug cannot be passed over for ever.'],
+  scout: ['Scout reads the backlog, the SonarQube scan, the test scores and the open bugs, then gives the most useful job to a maker who is free, and says why.', 'It can only choose from jobs that a real signal created, and only for Builder, Sonar Fixer and Mutation Hunter. Nothing reaches the check room without passing them.'],
   builder: ['Builder takes one feature from the backlog and builds it with tests, in its own copy of the shop.', 'Small bugs are planted in the new code, and the tests must catch at least 60% of them. If they are still weak, Mutation Hunter helps before the work moves on.'],
   sonar: ['Sonar Fixer clears findings from the real SonarQube scan without changing how the shop behaves.', 'Hiding a warning is not allowed, and SonarQube scans the branch again after the push.'],
   mutation: ['Mutation Hunter makes tests stronger. It gets small planted bugs that the tests missed and writes tests that notice them, also for work of its two neighbours.', 'The new tests must catch bugs that got away before, and it may only change tests.'],

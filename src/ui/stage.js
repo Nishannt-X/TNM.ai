@@ -13,7 +13,7 @@ const MAX_SLABS = 12
 // The rooms. Along and up are the half sizes in the floor's two directions.
 export const ISLANDS = [
   { id: 'plan', label: '1  Plan', at: [110, 560], along: 55, up: 55, labelAt: [110, 458, 'middle'] },
-  { id: 'make', label: '2  Make', note: 'They help each other', at: [380, 425], along: 225, up: 55, labelAt: [92, 252, 'start'] },
+  { id: 'make', label: '2  Make', note: 'They help each other', at: [380, 425], along: 225, up: 55, labelAt: [92, 214, 'start'] },
   { id: 'check', label: '3  Check', note: 'Nothing skips this room', at: [850, 191], along: 225, up: 55, labelAt: [566, 52, 'end'] },
   { id: 'repair', label: 'Repair', at: [830, 540], along: 55, up: 55, labelAt: [738, 604, 'end'] },
   { id: 'save', label: '4  Save', at: [1365, 448], along: 55, up: 55, labelAt: [1365, 322, 'middle'] },

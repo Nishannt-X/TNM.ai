@@ -14,7 +14,7 @@ Every team has a list nobody gets to: small features, code that no longer matche
 
 | Agent | What it delivers | How it is proved |
 |---|---|---|
-| **Scout** | The next job, chosen from bugs, SonarQube findings, the backlog and weak tests | SonarQube findings are used only when its scan matches the current commit |
+| **Scout** | Jobs for the three makers, chosen from the backlog, SonarQube findings and weak or unchecked modules | SonarQube findings are used only when its scan matches the current commit |
 | **Builder** | A backlog feature with tests | At least 60% of the bugs planted in the new code must be caught by its tests |
 | **Bug Hunter** | An input that makes the code break its spec, for new work and for old modules | The Reviewer has to reproduce it before it counts. Finding nothing is a valid result |
 | **Fixer** | The fix for a confirmed bug, with a test | The test must fail without the fix and pass with it |
@@ -26,13 +26,15 @@ Every team has a list nobody gets to: small features, code that no longer matche
 
 ## How a job works
 
-One package of work travels between rooms. What each agent finds decides where it goes next, so two jobs rarely take the same way.
+Packages of work travel between rooms, several at the same time. What each agent finds decides where a package goes next, so two jobs rarely take the same way.
 
-1. **Plan.** Scout reads the bugs, SonarQube findings, backlog and weak tests, and picks one job. It says why.
+**Every agent has its own line.** It handles one package at a time. If the next agent is busy, the package waits in front of it while all the others keep moving. Nothing waits for a person: a rule you have not decided on yet does not stop the crew.
+
+1. **Plan.** Scout reads the bugs, SonarQube findings, backlog and weak tests, and gives a job to a maker who is free. It says why. It can only give work to the three makers, so nothing skips the make room.
 2. **Make.** The Builder, Sonar Fixer or Mutation Hunter works in its own copy of the app with real tools. They help each other: if the Builder's tests miss too many planted bugs, the Mutation Hunter strengthens them before the work moves on.
 3. **Check.** Sentinel runs the tests in a clean, sandboxed copy. The Bug Hunter tries to break the change. The Reviewer judges it. Nothing skips this room, and nobody grades their own work.
 4. **Repair.** A confirmed bug goes to the Fixer, and the fix goes back to Sentinel to be checked again. Work that is simply not good enough goes back to its maker with the exact reason, up to three tries.
-5. **Save.** Accepted work becomes a commit on `night/<run>`, pushed to one draft pull request. Rejected work goes in the morning report with its reason.
+5. **Save.** Accepted work becomes a commit on `night/<run>`, pushed to one draft pull request. Packages are saved one after the other, each tested together with what was saved before it. If two do not fit together, the later one starts once more from the new branch. Rejected work goes in the morning report with its reason.
 6. **Rules.** After a fixed bug, the Contract Keeper drafts a rule against it for you to approve. Then Scout looks at the changed code again.
 
 ### Contracts: approve once, protected from then on
@@ -77,7 +79,7 @@ npm run web                                             # the console, http://12
 caffeinate -dimsu scripts/night-crew.sh tonight --hours 6
 ```
 
-Options: `--base REF` (default `origin/main`), `--hours`, `--pace-ms` (the shortest time between job starts, to spread model use over the night), `--no-push` to stay local. Keep the lid open and the charger in.
+Options: `--base REF` (default `origin/main`), `--hours`, `--lanes` (how many makers' packages move at once, default 3), `--pace-ms` (the shortest time between job starts, to spread model use over the night), `--no-push` to stay local. Keep the lid open and the charger in.
 
 Everything is in `runs/<name>/`: `night-shift.log` with timestamps, `morning-report.md`, `morning-digest.txt`, and each job's change in `jobs/<id>/accepted.patch`. Check a finished log with `node src/evidence.mjs runs/<name>/night-shift.jsonl`. It flags silences over 6 minutes, restarts and runs under six hours.
 
