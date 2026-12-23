@@ -5,9 +5,25 @@ const TYPES = ['bogo', 'percent', 'fixed']
 
 const normalize = (code) => String(code).toUpperCase()
 
-export function applyCoupons(cart, catalog, coupons, { now, uses = {} } = {}) {
+const isObject = (value) => typeof value === 'object' && value !== null
+
+function checkArguments(cart, catalog, coupons, options) {
+  if (!isObject(cart)) throw new ShopError('BAD_CART', 'cart must be an object')
+  if (!Array.isArray(cart.lines)) throw new ShopError('BAD_CART', 'cart must have an array of lines')
+  if (!cart.lines.every(isObject)) throw new ShopError('BAD_CART', 'every cart line must be an object')
+  if (!isObject(catalog) || typeof catalog.get !== 'function') throw new ShopError('BAD_CATALOG', 'catalog is required')
+  if (!Array.isArray(coupons)) throw new ShopError('BAD_COUPONS', 'coupons must be an array')
+  if (!coupons.every(isObject)) throw new ShopError('BAD_COUPON', 'every coupon must be an object')
+  if (!isObject(options)) throw new ShopError('BAD_ARGS', 'options must be an object')
+  if (options.uses !== undefined && !isObject(options.uses)) throw new ShopError('BAD_USES', 'uses must be an object')
+}
+
+export function applyCoupons(cart, catalog, coupons, options = {}) {
+  checkArguments(cart, catalog, coupons, options)
+  const { now, uses = {} } = options
   const lines = cart.lines.map(({ sku, qty }) => {
     const product = catalog.get(sku)
+    if (!isObject(product)) throw new ShopError('UNKNOWN_SKU', `unknown sku ${sku}`)
     return { sku, qty, price: product.price, category: product.category, left: product.price * qty }
   })
   const subtotal = lines.reduce((sum, line) => sum + line.left, 0)
