@@ -7,15 +7,49 @@ const normalize = (code) => String(code).toUpperCase()
 
 const isObject = (value) => typeof value === 'object' && value !== null
 
+const isFiniteNumber = (value) => typeof value === 'number' && Number.isFinite(value)
+
 function checkArguments(cart, catalog, coupons, options) {
   if (!isObject(cart)) throw new ShopError('BAD_CART', 'cart must be an object')
   if (!Array.isArray(cart.lines)) throw new ShopError('BAD_CART', 'cart must have an array of lines')
-  if (!cart.lines.every(isObject)) throw new ShopError('BAD_CART', 'every cart line must be an object')
+  const cartLines = Array.from(cart.lines)
+  if (!cartLines.every(isObject)) throw new ShopError('BAD_CART', 'every cart line must be an object')
+  for (const line of cartLines) {
+    if (!Number.isInteger(line.qty) || line.qty < 1 || line.qty > 99) {
+      throw new ShopError('BAD_QTY', 'qty must be an integer from 1 to 99')
+    }
+  }
   if (!isObject(catalog) || typeof catalog.get !== 'function') throw new ShopError('BAD_CATALOG', 'catalog is required')
   if (!Array.isArray(coupons)) throw new ShopError('BAD_COUPONS', 'coupons must be an array')
-  if (!coupons.every(isObject)) throw new ShopError('BAD_COUPON', 'every coupon must be an object')
+  const entries = Array.from(coupons)
+  if (!entries.every(isObject)) throw new ShopError('BAD_COUPON', 'every coupon must be an object')
   if (!isObject(options)) throw new ShopError('BAD_ARGS', 'options must be an object')
-  if (options.uses !== undefined && !isObject(options.uses)) throw new ShopError('BAD_USES', 'uses must be an object')
+  const { now, uses } = options
+  if (uses !== undefined) {
+    if (!isObject(uses) || Array.isArray(uses)) throw new ShopError('BAD_USES', 'uses must be an object')
+    for (const count of Object.values(uses)) {
+      if (!Number.isSafeInteger(count) || count < 0) {
+        throw new ShopError('BAD_USES', 'every uses count must be a non-negative integer')
+      }
+    }
+  }
+  if (now !== undefined && !isFiniteNumber(now)) throw new ShopError('BAD_TIME', 'now must be a finite number')
+  for (const coupon of entries) {
+    if (typeof coupon.code !== 'string' || coupon.code === '') {
+      throw new ShopError('BAD_COUPON', 'coupon code must be a non-empty string')
+    }
+    for (const field of ['startsAt', 'endsAt']) {
+      if (coupon[field] === undefined) continue
+      if (!isFiniteNumber(coupon[field])) throw new ShopError('BAD_COUPON', `coupon ${field} must be a finite number`)
+      if (now === undefined) throw new ShopError('BAD_TIME', 'now is required for a coupon with a time window')
+    }
+    for (const field of ['minSubtotal', 'maxUses']) {
+      if (coupon[field] === undefined) continue
+      if (!isFiniteNumber(coupon[field]) || coupon[field] < 0) {
+        throw new ShopError('BAD_COUPON', `coupon ${field} must be a non-negative finite number`)
+      }
+    }
+  }
 }
 
 export function applyCoupons(cart, catalog, coupons, options = {}) {
