@@ -1,6 +1,6 @@
 /* The console's design system. Loaded after style.css, it sets the tokens and the look of every shared control.
    One idea: a shop at night. Ink surfaces, one lamp-coloured accent, colour only where it carries meaning. */
-:root{--bg:#0d1216;--panel:#131a20;--raised:#1a232b;--line:#26313a;--hover:#1e2830;--ink:#eaf0f3;--dim:#a7b5be;--muted:#8796a0;--accent:#f0b858;--onAccent:#1d1405;--good:#62c69b;--warn:#f0b858;--bad:#f08a7e;--floorTop:#18222a;--floorLeft:#0c1115;--floorRight:#10171c;--gridLine:#25323c;--tileTop:#2a3843;--tileLeft:#17212a;--tileRight:#1f2b35;--shade:#05080a}
+:root{--bg:#0d1216;--panel:#131a20;--raised:#1a232b;--line:#26313a;--hover:#1e2830;--ink:#eaf0f3;--dim:#a7b5be;--muted:#8796a0;--accent:#f0b858;--onAccent:#1d1405;--good:#62c69b;--warn:#f0b858;--bad:#f08a7e;--floorTop:#1b2731;--floorLeft:#0c1115;--floorRight:#10171c;--gridLine:#25323c;--tileTop:#2a3843;--tileLeft:#17212a;--tileRight:#1f2b35;--shade:#05080a}
 :root[data-theme=light]{--bg:#f3f5f4;--panel:#fff;--raised:#fff;--line:#d9dfdd;--hover:#edf1ef;--ink:#16211f;--dim:#4d5b59;--muted:#64726f;--accent:#8a5200;--onAccent:#fff;--good:#0b6e4f;--warn:#8a5200;--bad:#b3372a;--floorTop:#e4eae7;--floorLeft:#bcc7c3;--floorRight:#cdd6d2;--gridLine:#d2dad7;--tileTop:#fff;--tileLeft:#c9d3cf;--tileRight:#dbe3e0;--shade:#7d8b87}
 body{font-size:15px;line-height:1.55}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
@@ -124,11 +124,18 @@ a.commit:hover{color:var(--ink);text-decoration:underline}
 .stage{overflow:auto;cursor:grab;background:var(--bg);border-top:1px solid var(--line);scrollbar-width:thin;scrollbar-color:var(--line) transparent}
 .stage.is-dragging{cursor:grabbing;user-select:none}
 .stageScene{display:block;width:calc(100%*var(--zoom,1));min-width:920px;height:auto}
-.floor .faceTop{fill:var(--floorTop)}.floor .faceLeft{fill:var(--floorLeft)}.floor .faceRight{fill:var(--floorRight)}
-.grid{stroke:var(--gridLine);stroke-width:1;fill:none}
-.roads{fill:none;stroke:var(--gridLine);stroke-width:5;stroke-linejoin:round}
-.road.is-active{fill:none;stroke:var(--accent);stroke-width:4;stroke-linejoin:round;stroke-dasharray:2 11;stroke-linecap:round;animation:walk .9s linear infinite}
+.island .faceTop{fill:var(--floorTop);stroke:var(--gridLine);stroke-width:1.5}.island .faceLeft{fill:var(--floorLeft)}.island .faceRight{fill:var(--floorRight)}
+.islandLabel{fill:var(--ink);font-size:20px;font-weight:680;letter-spacing:-.2px;white-space:pre}
+.bridge{stroke:var(--floorTop);stroke-width:30;stroke-linecap:butt;fill:none}
+.chevron{fill:none;stroke:var(--muted);stroke-width:3;stroke-linecap:round;stroke-linejoin:round}
+.wide .chevron{stroke-width:3.6}
+.arrow.bug .chevron{stroke:var(--bad)}.arrow.back .chevron{stroke:var(--bad);stroke-width:2.4}
+.arrowLabel{fill:var(--dim);font-size:15px;font-weight:560;paint-order:stroke;stroke:var(--floorTop);stroke-width:4px}
+.arrow.back .arrowLabel{stroke:var(--bg);fill:var(--bad)}
+.arrow.is-active .chevron{stroke:var(--accent);animation:chase 1.1s linear infinite;animation-delay:calc(var(--n)*.13s)}
+.road.is-active{fill:none;stroke:var(--accent);stroke-width:2.5;stroke-linejoin:round;stroke-dasharray:1 9;stroke-linecap:round;opacity:.4}
 .tile{cursor:pointer;outline:0}
+.is-fresh .entity{opacity:.5}
 .tile .faceTop{fill:color-mix(in srgb,currentColor 13%,var(--tileTop));transition:fill .2s}
 .tile .faceLeft{fill:color-mix(in srgb,currentColor 16%,var(--tileLeft))}
 .tile .faceRight{fill:color-mix(in srgb,currentColor 16%,var(--tileRight))}
@@ -145,8 +152,8 @@ a.commit:hover{color:var(--ink);text-decoration:underline}
 .is-working .entity{animation:hop .8s cubic-bezier(.35,0,.4,1) infinite}
 .is-working .shadow{animation:squash .8s cubic-bezier(.35,0,.4,1) infinite;transform-box:fill-box;transform-origin:center}
 .plaque text{paint-order:stroke;stroke:var(--floorTop);stroke-width:5px;stroke-linejoin:round}
-.plaqueName{fill:var(--ink);font-size:16px;font-weight:650}
-.plaqueDetail{fill:var(--dim);font-size:14px}
+.plaqueName{fill:var(--ink);font-size:17px;font-weight:650}
+.plaqueDetail{fill:var(--dim);font-size:15px}
 .plaques{pointer-events:none}
 .bubble rect,.bubble polygon{fill:var(--accent)}
 .bubble text{fill:var(--onAccent);font-size:14px;font-weight:620}
@@ -156,11 +163,29 @@ a.commit:hover{color:var(--ink);text-decoration:underline}
 .branchTile .change .faceRight{fill:color-mix(in srgb,var(--good) 72%,#000)}
 .parcel{offset-rotate:0deg;animation:travel 2.6s cubic-bezier(.45,.05,.4,1) infinite;pointer-events:none}
 .parcel .faceTop{fill:#ffe2ab}.parcel .faceLeft{fill:#b77a21}.parcel .faceRight{fill:#dd9d3c}
-@keyframes walk{to{stroke-dashoffset:-13}}
+@keyframes chase{0%,100%{opacity:.25}45%{opacity:1}}
 @keyframes breathe{50%{transform:translateY(-3px)}}
 @keyframes hop{50%{transform:translateY(-13px)}}
 @keyframes squash{50%{transform:scale(.72);opacity:.28}}
 @keyframes travel{0%{offset-distance:0;opacity:0}12%{opacity:1}86%{opacity:1}100%{offset-distance:100%;opacity:0}}
+
+/* Trails: who handled each job */
+.trails{border-top:1px solid var(--line);padding:16px 20px 8px}
+.trails h3{margin:0 0 6px}
+.trailRows,.trailSteps{list-style:none;margin:0;padding:0}
+.trail{display:grid;grid-template-columns:minmax(190px,1.1fr) minmax(0,2.6fr) minmax(120px,auto);gap:16px;align-items:center;padding:12px 0}
+.trail+.trail{border-top:1px solid var(--line)}
+.trail .status{text-align:right}
+.trailTitle strong{display:block;font-size:14px;line-height:1.4;font-weight:600}
+.trailTitle small{margin:2px 0 0}
+.trailSteps{display:flex;flex-wrap:wrap;gap:6px 0}
+.trailStep{display:flex;align-items:center;gap:7px;font-size:13px}
+.trailStep+.trailStep:before{content:"";width:7px;height:7px;margin:0 12px 0 9px;border:solid var(--muted);border-width:1.8px 1.8px 0 0;transform:rotate(45deg)}
+.trailIcon svg{display:block;width:22px;height:20px}
+.trailStep.is-next{opacity:.42}
+.trailStep.is-now .trailName{color:var(--accent);font-weight:640}
+.trailStep.is-now .trailIcon{animation:breathe 1s ease-in-out infinite}
+.srOnly{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 
 /* Results by agent */
 .nightResults{overflow:visible}
@@ -199,6 +224,7 @@ a.commit:hover{color:var(--ink);text-decoration:underline}
 @media(min-width:1500px){.hasDrawer .wrap{margin-inline:max(24px,calc((100vw - 430px - 1200px)/2)) auto;width:min(1200px,calc(100vw - 490px))}}
 
 @media(max-width:960px){.nightStrip,.kpis{grid-template-columns:repeat(3,minmax(0,1fr))}.bn:nth-child(4),.kpi:nth-child(4){border-left:0}.bn:nth-child(n+4),.kpi:nth-child(n+4){border-top:1px solid var(--line)}}
+@media(max-width:900px){.trail{grid-template-columns:minmax(0,1fr) auto;gap:8px 14px}.trailSteps{grid-column:1/-1;grid-row:2}}
 @media(max-width:760px){
 .bar{height:auto;padding-top:10px}nav{gap:2px;height:46px}nav a{padding:0 9px;font-size:14px}
 .crewHero .heroText,.nightHero .heroText{padding:20px 18px}.hero h2,.crewHero h2{font-size:27px;margin:12px 0 4px}.clockRow strong{font-size:38px}
@@ -208,4 +234,4 @@ a.commit:hover{color:var(--ink);text-decoration:underline}
 .nightStrip,.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.bn+.bn,.kpi+.kpi{border-left:0}.bn:nth-child(even),.kpi:nth-child(even){border-left:1px solid var(--line)}.bn:nth-child(n+3),.kpi:nth-child(n+3){border-top:1px solid var(--line)}
 .nightResults .panelHead{flex-direction:column;align-items:stretch}.dropButton,.dropList{width:100%}
 }
-@media(prefers-reduced-motion:reduce){.entity,.drawerBot,.shadow,.drawerShadow,.road.is-active,#drawer,.is-working .entity,.is-working .drawerBot{animation:none!important}.parcel{animation:none;offset-distance:55%}.lift{transition:none}}
+@media(prefers-reduced-motion:reduce){.entity,.drawerBot,.shadow,.drawerShadow,.arrow.is-active .chevron,#drawer,.is-working .entity,.is-working .drawerBot{animation:none!important}.parcel{animation:none;offset-distance:55%}.lift{transition:none}}

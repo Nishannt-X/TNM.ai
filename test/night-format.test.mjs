@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {
   DASH, NIGHT_AGENTS, acceptedByAgent, acceptedList, acceptedJobs, agentBoard, agentInfo, beforeNow, bugRows, commitUrl, counts, describeNight, heldJobs,
   heroInfo, hoursObserved, isNight, longestSilence, morningVerdict, nightFeed, nightStatus, notWorked, nowSentence, plural, proofFacts, sentBack,
-  shortSha, splitMetric, stepOf, whenText, changeJobs, badgeOf, tookText, agentResults, activePath, pickAgent,
+  shortSha, splitMetric, stepOf, whenText, changeJobs, badgeOf, trails, tookText, agentResults, activePath, pickAgent,
   resultsChart, ruleState, contractGroups, CONTRACT_NOTE
 } from '../src/ui/night-format.js'
 import { HOUR, PR, T0, emptyCrew, finishedCrew, iso, runningCrew, sha } from './night-fixtures.mjs'
@@ -498,4 +498,30 @@ test('ids and kinds from a log line never reach object prototypes', () => {
     assert.equal(resultsChart(emptyCrew({ jobs: [{ id: 'A', status: id, endedAt: T0 + 1000 }] }), T0).dots.length, 0, id)
   }
   assert.equal(acceptedList(runningCrew({ jobs: [{ id: 'K', kind: 'constructor', status: 'accepted' }] }))[0].badge, '')
+})
+
+test('trails show who handled each job, in order, and how it ended', () => {
+  const job = (id, kind, agent, status, extra = {}) => ({ id, kind, agent, status, title: id, rounds: 1, endedAt: Number(id.slice(1)), review: { verdict: 'approve' }, ...extra })
+  const jobs = [job('J1', 'feature', 'builder', 'accepted'), job('J2', 'bughunt', 'hunter', 'clean', { review: null }), job('J3', 'bughunt', 'hunter', 'accepted'), job('J4', 'bugfix', 'fixer', 'held', { rounds: 3 }), job('J5', 'contract', 'keeper', 'accepted')]
+  const crew = { jobs, timeline: [{ role: 'scout', event: 'planned', data: { agent: 'sonar', kind: 'sonar' } }], current: null }
+  const rows = trails(crew)
+  assert.deepEqual(rows.map(row => [row.id, row.end, row.steps.map(step => step.id).join(' ')]), [
+    ['J5', 'Rule waits for you', 'scout keeper sentinel reviewer'], ['J4', 'Not accepted', 'scout fixer sentinel reviewer'], ['J3', 'Bug proved, goes to Fixer', 'scout hunter sentinel reviewer'],
+    ['J2', 'No bug found', 'scout hunter sentinel'], ['J1', 'Saved', 'scout builder sentinel reviewer branch']
+  ])
+  assert.match(rows[1].why, /Bug Hunter proved/)
+  const live = step => trails({ ...crew, current: { jobId: 'J6', title: 'Clean up', step } })[0]
+  assert.deepEqual(live('work1').steps.map(step => step.state), ['done', 'now', 'next', 'next', 'next'])
+  assert.deepEqual(live('review2').steps.map(step => step.state), ['done', 'done', 'done', 'now', 'next'])
+  assert.deepEqual([live('review2').rounds, live('commit').steps[1].state, live('check1').steps[2].id], [2, 'now', 'sentinel'])
+  assert.equal(trails({ ...crew, ended: 1, current: { jobId: 'J6' } }).length, 5)
+  assert.equal(trails(crew, 2).length, 2)
+  assert.deepEqual(trails({}), [])
+})
+
+test('rounds that a settled job skipped are not shown as events', () => {
+  const row = (event, role) => ({ at: iso(1), role, event, data: { job: 'J2', ok: true } })
+  const crew = { jobs: [{ id: 'J2', title: 'Hunt', rounds: 1, status: 'clean' }], timeline: [row('work1', 'hunter'), row('check1', 'sentinel'), row('work2', 'hunter'), row('check2', 'sentinel')] }
+  assert.equal(nightFeed(crew).length, 2)
+  assert.equal(nightFeed({ ...crew, jobs: [] }).length, 4)
 })

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { doc } from './fake-dom.mjs'
 import { T0, emptyCrew, finishedCrew, runningCrew } from './night-fixtures.mjs'
-import { PLACES, activeRoute, jobOwner, renderStage, stageCaption, stageKey, walk, zoomTo } from '../src/ui/stage.js'
+import { PLACES, activeRoute, jobOwner, journey, litArrows, renderStage, stageCaption, stageKey, tileNote, zoomTo } from '../src/ui/stage.js'
 import { PURPOSE, drawerKey, renderDrawer } from '../src/ui/drawer.js'
 import { dropdown, nextIndex } from '../src/ui/dropdown.js'
 
@@ -19,6 +19,10 @@ test('every agent stands on its own tile and can be opened with the keyboard', (
   assert.deepEqual(having(scene, 'is-working').map(t => t.attributes['data-agent']), ['fixer'])
   assert.match(scene.textContent, /Contract Keeper/)
   assert.equal(having(scene, 'change').length, 5)
+  assert.deepEqual(having(scene, 'island').map(g => g.attributes['data-island']), ['plan', 'make', 'check', 'save'])
+  assert.equal(having(scene, 'arrow').length, 7)
+  assert.ok(having(scene, 'arrow').every(g => g.querySelectorAll('path').length >= 2))
+  assert.match(scene.textContent, /sent back/)
   assert.equal(having(scene, 'parcel').length, 1)
   const spots = Object.values(PLACES)
   for (const [i, a] of spots.entries()) for (const b of spots.slice(i + 1)) assert.ok(Math.abs(a[0] - b[0]) >= 100 || Math.abs(a[1] - b[1]) >= 100, `${a} and ${b} are too close`)
@@ -37,17 +41,35 @@ test('the parcel follows the job from agent to agent', () => {
   const at = (agent, step, timeline = crew.timeline) => activeRoute({ ...crew, timeline, current: { ...crew.current, agent, step } }, NOW)
   const planned = [{ at: new Date(NOW).toISOString(), role: 'scout', event: 'planned', data: { agent: 'builder' } }]
   assert.deepEqual(at('builder', 'work1', planned), ['scout', 'builder'])
-  assert.deepEqual(at('fixer', 'work1'), ['hunter', 'fixer'])
-  assert.deepEqual(at('keeper', 'work1'), ['fixer', 'keeper'])
+  assert.deepEqual(at('fixer', 'work1'), ['scout', 'fixer'])
   assert.deepEqual(at('builder', 'work2', planned), ['reviewer', 'builder'])
-  assert.deepEqual(at('reviewer', 'review1', planned), ['builder', 'reviewer'])
-  assert.deepEqual(at('sentinel', 'check1', planned), ['reviewer', 'sentinel'])
+  assert.deepEqual(at('sentinel', 'check1', planned), ['builder', 'sentinel'])
+  assert.deepEqual(at('reviewer', 'review1', planned), ['sentinel', 'reviewer'])
   assert.equal(at('reviewer', 'review1', []), null)
   assert.equal(jobOwner({ timeline: [{ role: 'scout', event: 'planned', data: { agent: '__proto__' } }] }), null)
-  const pushed = { ...crew, current: null, agents: [], timeline: [{ at: new Date(NOW).toISOString(), role: 'sentinel', event: 'pushed', data: {} }] }
-  assert.deepEqual(activeRoute(pushed, NOW), ['sentinel', 'branch'])
-  assert.match(stageCaption(pushed, NOW), /from Sentinel to the night branch/)
-  assert.equal(walk('hunter', 'fixer'), 'M620 230 L760 300 L760 300')
+  const pushed = { ...crew, current: null, agents: [], timeline: [...planned, { at: new Date(NOW).toISOString(), role: 'sentinel', event: 'pushed', data: {} }] }
+  assert.deepEqual(activeRoute(pushed, NOW), ['reviewer', 'branch'])
+  assert.match(stageCaption({ ...crew, timeline: planned, current: { ...crew.current, agent: 'builder', step: 'work1' } }, NOW), /: Scout to Builder\.$/)
+})
+
+test('every stretch of the journey lights its arrows and follows the bridges', () => {
+  const lit = [['scout', 'builder', ['plan-make']], ['scout', 'fixer', ['plan-make', 'hunter-fixer']], ['scout', 'keeper', ['plan-make', 'fixer-keeper']], ['builder', 'sentinel', ['make-check']],
+    ['sentinel', 'reviewer', ['sentinel-reviewer']], ['reviewer', 'branch', ['check-save']], ['reviewer', 'builder', ['sent-back']]]
+  for (const [from, to, arrows] of lit) {
+    assert.deepEqual(litArrows([from, to]), arrows)
+    const path = journey(from, to)
+    assert.ok(path.startsWith('M' + PLACES[from].join(' ')) && path.endsWith(PLACES[to].join(' ')) && !path.includes('NaN'), path)
+  }
+  assert.deepEqual(litArrows(null), [])
+})
+
+test('a tile tells no work yet from looked and found nothing', () => {
+  const agent = { id: 'hunter', big: '0', unit: 'bugs proved', accepted: 0, held: 0, working: false }
+  assert.equal(tileNote(agent), 'No work yet')
+  assert.equal(tileNote({ ...agent, working: true }), 'First job')
+  assert.equal(tileNote({ ...agent, accepted: 1 }), '1 job, 0 bugs proved')
+  assert.equal(tileNote({ ...agent, accepted: 1, big: '2' }), '2 bugs proved')
+  assert.equal(tileNote({ ...agent, id: 'scout', unit: 'jobs planned' }), '0 jobs planned')
 })
 
 test('the scene is redrawn only when something visible changes', () => {
