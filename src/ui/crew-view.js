@@ -181,11 +181,11 @@ export function olderBanner(doc, crews, crew, now = Date.now()) {
     h(doc, 'a', { href: '#crew', text: 'Back to the latest' }))
 }
 
-export function renderCrewPage(doc, { crews, id = null, queue = [], now = Date.now(), selected = null }) {
+export function renderCrewPage(doc, { crews, id = null, queue = [], now = Date.now(), selected = null, results = null }) {
   const crew = pickCrew(crews, id, now)
   if (!crew) return h(doc, 'section', { class: 'panel detail' }, h(doc, 'h2', { text: 'No night shift yet' }),
     h(doc, 'p', { text: 'Start one with: node src/night-shift.mjs RUN_NAME --hours 6' }))
-  if (crew.version === 2) return renderNightPage(doc, { crews, crew, now, selected })
+  if (crew.version === 2) return renderNightPage(doc, { crews, crew, now, selected, results })
   return h(doc, 'div', { class: 'crewPage', 'data-crew': crew.id },
     olderBanner(doc, crews, crew, now),
     hero(doc, crew, queue, now),
