@@ -136,7 +136,7 @@ export function tirionBinary(dirs = TIRION_DIRS) {
 
 const AGENT_TIMEOUT_MS = 12 * 60 * 1000
 const MAX_CONTINUES = 3
-const CONTINUE_NOTE = 'You are continuing this job. Your last session was stopped because a shell command needed approval, and nobody is here to approve it. Your files are still in the working directory: look at them first and finish the job. Change files only with your edit tools. Never use shell redirection (> or >>), heredocs, sed -i, rm, mv, cp or git.'
+const CONTINUE_NOTE = 'You are continuing this job. Your last session was stopped because a shell command needed approval, and nobody is here to approve it. Your files are still in the working directory: look at them first and finish the job. Change files only with your edit tools. Never use shell redirection (> or >>), heredocs, sed -i, rm, mv, cp or git. Keep every shell command simple: one plain command, without pipes into node, $(...), backticks or eval.'
 
 // Arguments for a Tirion agent that works with real tools inside one workspace. Exported for tests.
 export function agentArgs(prompt, route, mode = 'edit') {

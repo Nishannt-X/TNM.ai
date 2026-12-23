@@ -22,7 +22,7 @@ function world() {
     dir, head: async () => git.heads.at(-1),
     apply: async patch => { if (patch.startsWith('write ')) writeFileSync(join(dir, patch.slice(6)), 'export const x = ' + git.heads.length + '\n') },
     commit: async text => { git.messages.push(text); git.heads.push(String(git.heads.length).repeat(40)); return git.heads.at(-1) },
-    reset: async sha => { git.resets++; git.heads.push(sha) }, push: async () => { git.pushes++ }
+    find: async text => { const i = git.messages.findLastIndex(m => m.includes(text)); return i < 0 ? null : git.heads[i + 1] }, reset: async sha => { git.resets++; git.heads.push(sha) }, push: async () => { git.pushes++ }
   }
   const deps = {
     repoDir: root, runsDir: join(root, 'runs'), signals: false, pollMs: 0, lastStartMs: 0, sleep: ms => new Promise(r => setTimeout(r, Math.min(ms, 40))),
@@ -135,6 +135,29 @@ test('a fixed bug becomes a rule, and an approved rule joins the suite of every 
   } finally { w.clean() }
 })
 
+test('SonarQube findings are used while their file is unchanged since the scan, even when the branch moved on', async () => {
+  const w = world()
+  writeFileSync(join(w.dir, 'shop/cart.mjs'), 'export const cart = 1\n')
+  writeFileSync(join(w.dir, 'shop/backlog.json'), '[]')
+  const issue = (key, file) => ({ key, file, line: 1, rule: 'r', severity: 'MAJOR', message: 'm' })
+  let scanned = null
+  const files = []
+  try {
+    await runNight(['n1', '--hours', '0.0008', '--heartbeat-ms', '300'], {
+      ...w.deps, mutationScore: async () => ({ killed: 1, total: 2, score: 0.5, survivors: [{ id: 'm1' }] }),
+      sonarStatus: async ({ sha }) => { scanned ??= sha; return { fresh: sha === scanned, revision: scanned, gate: 'ERROR', failing: [], issues: [issue('a', 'shop/tax.mjs'), issue('b', 'shop/cart.mjs')], total: 2, coverage: 70 } },
+      runJob: async ({ job }) => {
+        if (job.kind === 'sonar') files.push(job.module)
+        if (job.kind !== 'tests') return { status: 'clean', files: [], rounds: 1 }
+        return { status: 'accepted', patch: 'write shop/tax.mjs', files: [{ path: 'shop/tax.mjs' }], proof: '1 of 1', rounds: 1 }
+      }
+    })
+    assert.ok(files.includes('shop/cart.mjs'))
+    assert.equal(w.git.messages.length > 0, true)
+    assert.notEqual(scanned, w.git.heads.at(-1))
+  } finally { w.clean() }
+})
+
 test('a branch that fails its tests after a commit is rolled back and the job is held', async () => {
   const w = world()
   try {
@@ -177,6 +200,26 @@ test('quota waits do not use up a job, repeated errors do, and a restart resumes
     assert.equal(again[0], 'J099')
     assert.equal(resumed.stats.restarts, 1)
     assert.match(w.read('morning-report.md'), /restarted 1 time and resumed/)
+  } finally { w.clean() }
+})
+
+test('a crash right after the commit or right after the result is saved never repeats the work', async () => {
+  const w = world()
+  const current = { job: { id: 'J001', key: 'SHOP-1', kind: 'feature', agent: 'builder', title: 'Gift cards', data: {}, attempt: 1 }, title: 'Gift cards', startedAt: 1, step: 'commit' }
+  const result = { status: 'accepted', patch: 'write shop/giftcards.mjs', files: [{ path: 'shop/giftcards.mjs' }], proof: 'p', summary: 's', rounds: 1 }
+  const runJob = async ({ job }) => job.id === 'J001' ? result : { status: 'clean', files: [], rounds: 1 }
+  const file = join(w.root, 'runs/n1/shift.json')
+  try {
+    await runNight([...FLAGS, '--no-push'], { ...w.deps, runJob })
+    const rewind = change => { const saved = JSON.parse(readFileSync(file, 'utf8')); writeFileSync(file, JSON.stringify({ ...saved, ended: null, started: Date.now(), current, ...change(saved) })) }
+    rewind(() => ({ jobs: [] }))
+    const first = await runNight([...FLAGS, '--no-push'], { ...w.deps, runJob })
+    assert.equal(first.jobs[0].commit, w.git.heads[1])
+    rewind(() => ({}))
+    const second = await runNight([...FLAGS, '--no-push'], { ...w.deps, runJob })
+    assert.equal(second.jobs.filter(job => job.id === 'J001').length, 1)
+    assert.equal(w.git.messages.length, 1)
+    assert.equal(w.git.resets, 0)
   } finally { w.clean() }
 })
 
