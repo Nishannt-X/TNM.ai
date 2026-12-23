@@ -6,7 +6,10 @@ function isCents(value) {
 
 // Half up: exact halves go up, anything below a half goes down.
 export function roundHalfUp(value) {
-  return Math.floor(value + 0.5)
+  // value + 0.5 can round up to the next whole number in floating point, so
+  // compare the fraction instead; value - floor(value) is exact for a double.
+  const whole = Math.floor(value)
+  return value - whole >= 0.5 ? whole + 1 : whole
 }
 
 // A non-negative finite number as an exact fraction of its shortest decimal
