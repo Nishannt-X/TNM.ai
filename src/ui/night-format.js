@@ -416,7 +416,13 @@ export function describeNight(e, jobs = new Map()) {
 // Newest first.
 export function nightFeed(crew, limit = 30) {
   const jobs = new Map((crew.jobs ?? []).map(job => [job.id, job]))
-  return (crew.timeline ?? []).map(row => describeNight(row, jobs)).filter(Boolean).slice(-limit).reverse()
+  // A settled job walks through its remaining rounds without doing anything. Those are not events.
+  const real = row => {
+    const round = phaseOf(String(row.event))?.round
+    const id = isObject(row.data?.job) ? row.data.job.id : row.data?.job
+    return !round || !jobs.has(id) || !known(jobs.get(id).rounds) || round <= jobs.get(id).rounds
+  }
+  return (crew.timeline ?? []).filter(real).map(row => describeNight(row, jobs)).filter(Boolean).slice(-limit).reverse()
 }
 
 // ---------- Hero and morning ----------
@@ -585,3 +591,34 @@ export function contractGroups(contracts) {
 }
 
 export const CONTRACT_NOTE = 'Approve once, and every later change must pass its test, tonight and on later nights.'
+
+// ---------- Trails: which agents handled each job, and how it ended ----------
+
+const TRAIL_LIMIT = 8
+const WHY = { bugfix: 'Started by a bug that Bug Hunter proved', contract: 'Started by a bug that Fixer repaired' }
+
+function endOf(job) {
+  if (job.status === 'held') return { text: 'Not accepted', tone: 'red', saved: false }
+  if (job.status === 'clean') return { text: 'No bug found', tone: '', saved: false }
+  if (job.kind === 'bughunt') return { text: 'Bug proved, goes to Fixer', tone: 'amber', saved: false }
+  if (job.kind === 'contract') return { text: 'Rule waits for you', tone: 'amber', saved: false }
+  return { text: 'Saved', tone: 'green', saved: true }
+}
+
+// The newest jobs, the running one first. Each step is an agent id with a state: done, now or next.
+export function trails(crew, limit = TRAIL_LIMIT) {
+  const rows = newestFirst(crew.jobs ?? []).filter(job => byId[job.agent] && STATUS_TEXT[job.status]).slice(0, limit).map(job => {
+    const end = endOf(job)
+    const ids = ['scout', job.agent, 'sentinel', ...(job.review ? ['reviewer'] : []), ...(end.saved ? ['branch'] : [])]
+    return { id: job.id, title: words(job.title) || job.id, why: WHY[job.kind] ?? '', rounds: n0(job.rounds), current: false, end: end.text, tone: end.tone, steps: ids.map(id => ({ id, state: 'done' })) }
+  })
+  const planned = (crew.timeline ?? []).findLast(event => event.role === 'scout' && event.event === 'planned')?.data
+  if (!crew.current || crew.ended || !byId[planned?.agent]) return rows
+  const step = stepOf(crew.current.step)
+  const order = ['scout', planned.agent, 'sentinel', 'reviewer', 'branch']
+  const at = { work: 1, check: 2, review: 3 }[step?.phase] ?? 1
+  return [{
+    id: crew.current.jobId, title: words(crew.current.title), why: WHY[planned.kind] ?? '', rounds: step?.round ?? 1, current: true, end: 'In progress', tone: 'amber',
+    steps: order.map((id, i) => ({ id, state: i < at ? 'done' : i === at ? 'now' : 'next' }))
+  }, ...rows].slice(0, limit)
+}

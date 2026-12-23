@@ -291,6 +291,17 @@ test('no em dashes in the new modules', () => {
 
 const buttonsOf = node => node.querySelectorAll('button').map(b => b.textContent)
 
+test('each job lists the agents that handled it', () => {
+  const crew = runningCrew()
+  const page = renderNightPage(doc, { crews: [crew], crew, now: NOW })
+  const rows = page.querySelectorAll('.trail')
+  assert.ok(rows.length > 3)
+  assert.ok(rows.every(row => row.querySelectorAll('.trailStep').length >= 3 && row.querySelectorAll('rect').length > 20))
+  assert.match(page.querySelector('.trails').textContent, /Scout, done/)
+  const quiet = emptyCrew()
+  assert.match(renderNightPage(doc, { crews: [quiet], crew: quiet, now: T0 }).querySelector('.trails').textContent, /about to start/)
+})
+
 test('results by agent follow the dropdown, or the agent that finished something last', () => {
   const crew = runningCrew()
   const panelFor = (results, of = crew) => renderNightPage(doc, { crews: [of], crew: of, now: NOW, results }).querySelector('#nightResults')
