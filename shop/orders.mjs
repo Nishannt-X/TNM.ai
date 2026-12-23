@@ -38,6 +38,7 @@ export function checkout(args) {
   const { id, cart, catalog, inventory, coupons = [], now, uses = {}, taxRate = 0, shipping } = args
   const base = cart.lines.map(({ sku, qty }) => {
     const product = catalog.get(sku)
+    if (!Number.isInteger(qty) || qty < 1) throw new ShopError('BAD_QTY', 'qty must be a positive integer')
     return { sku, qty, price: product.price, taxable: Boolean(product.taxable), amount: product.price * qty }
   })
 
@@ -85,11 +86,18 @@ export function checkout(args) {
   }
 }
 
+const show = (value) => (typeof value === 'string' ? value : typeof value)
+
 export function transition(order, event, now) {
-  const allowed = Object.hasOwn(TRANSITIONS, order.status) ? TRANSITIONS[order.status] : undefined
-  const to = allowed !== undefined && Object.hasOwn(allowed, event) ? allowed[event] : undefined
+  if (!isObject(order) || Array.isArray(order)) throw new ShopError('BAD_ORDER', 'order must be an object')
+  if (order.history !== undefined && !Array.isArray(order.history)) {
+    throw new ShopError('BAD_ORDER', 'order history must be an array')
+  }
+  if (typeof now !== 'number' || !Number.isFinite(now)) throw new ShopError('BAD_TIME', 'now must be epoch milliseconds')
+  const allowed = typeof order.status === 'string' && Object.hasOwn(TRANSITIONS, order.status) ? TRANSITIONS[order.status] : undefined
+  const to = allowed !== undefined && typeof event === 'string' && Object.hasOwn(allowed, event) ? allowed[event] : undefined
   if (!to) {
-    throw new ShopError('BAD_TRANSITION', `cannot ${event} an order that is ${order.status}`)
+    throw new ShopError('BAD_TRANSITION', `cannot ${show(event)} an order that is ${show(order.status)}`)
   }
   return {
     ...order,
