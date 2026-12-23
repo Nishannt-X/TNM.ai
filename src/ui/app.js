@@ -5,6 +5,9 @@ import { renderNightContracts, renderSleepContracts } from './night-view.js'
 import { renderHistoryPage, tickHistory } from './history-view.js'
 import { TABS, TOOLS_TAB, labRun, pickMorning, resolveRoute } from './history-format.js'
 import { pickCrew, queueView } from './crew-format.js'
+import { attachDropdowns } from './dropdown.js'
+import { drawerKey, renderDrawer } from './drawer.js'
+import { isNight, pickAgent } from './night-format.js'
 const $ = s => document.querySelector(s)
 const main = $('#main'), dialog = $('dialog')
 const esc = v => String(v ?? '').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'",'&#39;')
@@ -189,6 +192,7 @@ function iconNode(k,size=16) {
 }
 function render() {
   if(!loaded)return
+  if(!location.hash.startsWith('#crew')&&location.hash)showDrawer(null,null)
   const route=resolveRoute(location.hash,{crews:db.crews??[],runs:db.runs})
   if(route.replace)history.replaceState(null,'',route.replace)
   const {id,agent:rawAgent}=route
@@ -198,9 +202,14 @@ function render() {
   document.title=labels[page]+' · TNM.ai'
   if(page==='branch'){toolsPage().catch(()=>{$('#offline').hidden=false});return}
   if(page==='crew'){
-    const view=renderCrewPage(document,{crews:db.crews??[],id,queue:db.queue??[],now:Date.now(),selected:rawAgent})
+    const crew=pickCrew(db.crews??[],id)
+    const selected=isNight(crew)?pickAgent(rawAgent):null
+    const view=renderCrewPage(document,{crews:db.crews??[],id,queue:db.queue??[],now:Date.now(),selected:rawAgent,results:resultsAgent})
+    keepStage(view)
     main.replaceChildren(view)
     view.querySelector('.scene')?.append(art)
+    showStage()
+    showDrawer(crew,selected)
     return
   }
   if(page==='reports' && (!id || db.crews?.some(c=>c.id===id))){morningPage(id);return}
@@ -264,16 +273,22 @@ document.addEventListener('click',e=>{
     if(c && a==='copydigest')navigator.clipboard.writeText(c.digest??'').then(()=>notify('Digest copied'),()=>notify('Copy failed. Select the text instead.'))
   }
   if(a==='nightagent'){
-    // The choice lives in the address (#crew/<run>/<agent>) so the 3 second refresh keeps it. Pressing the same agent again closes it.
+    // The choice lives in the address (#crew/<run>/<agent>), so a refresh or a shared link opens the same panel.
     const b=e.target.closest('[data-do]')
     const base='#crew/'+b.dataset.run
     history.replaceState(null,'',location.hash===base+'/'+b.dataset.agent?base:base+'/'+b.dataset.agent)
     const y=window.scrollY
     render()
     window.scrollTo(0,y)
-    main.querySelector('[data-do="nightagent"][data-agent="'+b.dataset.agent+'"]')?.focus()
-    $('#nightResults[data-agent]')?.scrollIntoView({block:'nearest'})
+    if(!$('#drawer').hidden)$('#drawer .iconButton').focus()
   }
+  if(a==='closedrawer')closeDrawer()
+  if(a==='allresults'){
+    resultsAgent=e.target.closest('[data-do]').dataset.agent
+    closeDrawer()
+    $('#nightResults').scrollIntoView({behavior:matchMedia('(prefers-reduced-motion:reduce)').matches?'auto':'smooth',block:'start'})
+  }
+  if(a==='zoomin'||a==='zoomout'||a==='zoomfit')zoomStage(a==='zoomfit'?1:zoom+(a==='zoomin'?.25:-.25))
   if(a==='nightcontract'){
     const b=e.target.closest('[data-do]')
     const {id,status}=b.dataset
@@ -337,6 +352,76 @@ dialog.onsubmit=async e=>{
   }catch(error){$('#error').textContent=error.message}
   finally{busy=false;e.submitter.disabled=false}
 }
+// ---------- Side panel, results dropdown and the scene ----------
+let resultsAgent=null, zoom=1, view={x:0,y:0}, drag=null
+const dropdowns=attachDropdowns(document)
+document.addEventListener('choose',e=>{
+  if(e.detail.id!=='resultsAgent')return
+  resultsAgent=e.detail.value
+  render()
+  $('#resultsAgent-button')?.focus({preventScroll:true})
+})
+function showDrawer(crew,id){
+  const box=$('#drawer')
+  document.body.classList.toggle('hasDrawer',!!id)
+  if(!id){box.hidden=true;box.replaceChildren();return}
+  if(box.firstElementChild?.dataset.key!==drawerKey(crew,id)){
+    const y=box.scrollTop
+    box.replaceChildren(renderDrawer(document,{crew,id,now:Date.now()}))
+    box.scrollTop=y
+  }
+  box.hidden=false
+}
+function closeDrawer(){
+  const [,run,agent]=location.hash.slice(1).split('/')
+  if(!agent)return
+  history.replaceState(null,'','#crew/'+run)
+  render()
+  main.querySelector('.tile[data-agent="'+agent+'"]')?.focus({preventScroll:true})
+}
+// A refresh that changes nothing in the scene keeps the running animation.
+function keepStage(next){
+  const old=main.querySelector('.stageScene'), fresh=next.querySelector('.stageScene')
+  const box=$('#stage')
+  if(box)view={x:box.scrollLeft,y:box.scrollTop}
+  if(old&&fresh&&old.dataset.key===fresh.dataset.key)fresh.replaceWith(old)
+}
+function showStage(){
+  const box=$('#stage')
+  if(!box)return
+  box.style.setProperty('--zoom',zoom)
+  box.scrollLeft=view.x
+  box.scrollTop=view.y
+}
+function zoomStage(next){
+  const box=$('#stage'), before=zoom
+  zoom=Math.min(2,Math.max(1,next))
+  const at=(start,size)=>(start+size/2)*zoom/before-size/2
+  view=zoom===1?{x:0,y:0}:{x:at(box.scrollLeft,box.clientWidth),y:at(box.scrollTop,box.clientHeight)}
+  showStage()
+}
+document.addEventListener('pointerdown',e=>{
+  const box=e.target.closest?.('#stage')
+  if(box&&e.button===0&&e.pointerType==='mouse')drag={box,x:e.clientX,y:e.clientY,left:box.scrollLeft,top:box.scrollTop,moved:false}
+})
+document.addEventListener('pointermove',e=>{
+  if(!drag)return
+  const dx=e.clientX-drag.x, dy=e.clientY-drag.y
+  drag.moved||=Math.hypot(dx,dy)>5
+  if(drag.moved){drag.box.classList.add('is-dragging');drag.box.scrollLeft=drag.left-dx;drag.box.scrollTop=drag.top-dy}
+})
+document.addEventListener('pointerup',()=>{
+  const last=drag
+  drag=null
+  last?.box.classList.remove('is-dragging')
+  if(last?.moved)document.addEventListener('click',e=>{e.stopPropagation();e.preventDefault()},{capture:true,once:true})
+})
+document.addEventListener('keydown',e=>{
+  if(e.key==='Escape'&&!dialog.open)closeDrawer()
+  const tile=e.target.closest?.('.tile[role=button]')
+  if(tile&&(e.key==='Enter'||e.key===' ')){e.preventDefault();tile.dispatchEvent(new MouseEvent('click',{bubbles:true}))}
+})
+
 let loading=false
 async function sync(){
   if(loading)return
@@ -353,7 +438,7 @@ async function sync(){
         location.hash='runs/'+waiting
         waiting=''
       }
-      if(!dialog.open){if(page!=='branch'||!$('#inspect'))render();lastData=text}
+      if(!dialog.open&&!dropdowns.isOpen()&&!drag){if(page!=='branch'||!$('#inspect'))render();lastData=text}
     }
   }catch{$('#offline').hidden=false}
   finally{loading=false}

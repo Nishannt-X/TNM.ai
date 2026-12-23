@@ -1,11 +1,13 @@
 // Night Shift pages for version 2 crews. Builds DOM nodes with createElement/textContent only: run data is never parsed as HTML.
 import { pulse, stamp, when } from './crew-format.js'
 import { h, olderBanner, renderMarkdown, robot } from './crew-view.js'
+import { dropdown } from './dropdown.js'
 import { modeName } from './history-format.js'
 import {
-  CONTRACT_NOTE, DASH, FLOW_SIZE, acceptedByAgent, acceptedList, agentResults, beforeNow, bugRows, contractGroups, counts, heroInfo, morningVerdict,
-  nightFeed, nightStatus, notWorked, pickAgent, plural, proofFacts, resultsChart, sentBack, whenText, workflow
+  CONTRACT_NOTE, DASH, acceptedByAgent, acceptedList, agentBoard, agentResults, beforeNow, bugRows, contractGroups, counts, heroInfo, morningVerdict,
+  nightFeed, nightStatus, notWorked, pickAgent, plural, proofFacts, resultsChart, sentBack, whenText
 } from './night-format.js'
+import { renderStage, stageCaption } from './stage.js'
 
 const VISIBLE_CHANGES = 8
 const COLLAPSE_AFTER = 3
@@ -96,79 +98,17 @@ function hero(doc, crew, now) {
         : h(doc, 'span', { class: 'tag prLink', text: crew.branch ? 'Branch ' + crew.branch + ', no draft PR yet' : 'No draft PR yet' })))
 }
 
-// ---------- The workflow: all nine agents and how work moves between them ----------
-
-function nodeBody(doc, agent) {
-  return [
-    h(doc, 'span', { class: 'nodeHead' },
-      h(doc, 'span', { class: 'bot ' + agent.tone }, robot(doc, agent.id)),
-      h(doc, 'span', { class: 'nodeTitle' },
-        h(doc, 'strong', { class: 'nodeName', text: agent.name }),
-        h(doc, 'span', { class: 'nodeState state ' + (agent.working ? 's-active' : 's-idle') }, h(doc, 'i'), agent.statusLabel))),
-    h(doc, 'span', { class: 'nodeMetric' }, h(doc, 'strong', { class: 'big', text: agent.big }), agent.unit ? h(doc, 'span', { class: 'unit', text: agent.unit }) : null),
-    h(doc, 'span', { class: 'nodeTally', text: agent.tally }),
-    agent.doing ? h(doc, 'span', { class: 'nodeDoing', title: agent.doing, text: agent.doing }) : null
-  ]
-}
-
-function flowNode(doc, crew, agent, selected, extra = '') {
-  const on = selected === agent.id
-  return h(doc, 'li', { class: 'flowCell ' + extra, 'data-cell': agent.id },
-    h(doc, 'button', {
-      type: 'button', class: ['flowNode', 'tone-' + agent.tone, agent.working ? 'is-working' : 'is-idle', agent.lit ? 'is-lit' : '', on ? 'is-selected' : ''].filter(Boolean).join(' '),
-      'data-do': 'nightagent', 'data-agent': agent.id, 'data-run': crew.id, 'aria-pressed': on ? 'true' : 'false', 'aria-controls': 'nightResults',
-      'aria-label': `${agent.name}, ${agent.statusLabel}, ${agent.big} ${agent.unit}, ${agent.tally}. Show its results.`
-    }, nodeBody(doc, agent)))
-}
-
-function branchIcon(doc) {
-  return s(doc, 'svg', { viewBox: '0 0 24 24', width: '24', height: '24', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.7', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' },
-    s(doc, 'path', { d: 'M6 3v12M18 8c0 8-12 4-12 10M9 18a3 3 0 1 1-6 0 3 3 0 1 1 6 0M21 6a3 3 0 1 1-6 0 3 3 0 1 1 6 0' }))
-}
-
-function endNode(doc, end) {
-  return h(doc, 'li', { class: 'flowCell cell-end', 'data-cell': 'branch' },
-    h(doc, 'div', { class: 'flowNode flowEnd', 'data-node': 'branch' },
-      h(doc, 'span', { class: 'nodeHead' },
-        h(doc, 'span', { class: 'bot mint' }, branchIcon(doc)),
-        h(doc, 'span', { class: 'nodeTitle' }, h(doc, 'strong', { class: 'nodeName', text: end.name }), h(doc, 'span', { class: 'nodeState state s-idle' }, end.branch || 'No branch yet'))),
-      h(doc, 'span', { class: 'nodeMetric' }, h(doc, 'strong', { class: 'big', text: end.big }), h(doc, 'span', { class: 'unit', text: end.unit })),
-      end.pr ? link(doc, { class: 'nodePr', href: end.pr.url, text: end.pr.label })
-        : h(doc, 'span', { class: 'nodeTally nodePr', text: 'No draft PR yet' })))
-}
-
-function flowLines(doc, flow) {
-  return s(doc, 'svg', { class: 'flowLines', viewBox: `0 0 ${FLOW_SIZE.width} ${FLOW_SIZE.height}`, preserveAspectRatio: 'none', 'aria-hidden': 'true', focusable: 'false' },
-    flow.edges.map(edge => s(doc, 'g', { class: `link ${edge.kind}${edge.active ? ' is-active' : ''}`, 'data-edge': edge.id },
-      s(doc, 'path', { d: edge.d, 'vector-effect': 'non-scaling-stroke' }),
-      s(doc, 'polygon', { points: edge.arrow }))))
-}
-
-function flowLabels(doc, flow) {
-  return flow.edges.filter(edge => edge.label).map(edge => h(doc, 'span', {
-    class: 'linkLabel' + (edge.active ? ' is-active' : ''), 'data-edge': edge.id, 'aria-hidden': 'true',
-    style: `left:${edge.labelAt[0] / 10}%;top:${edge.labelAt[1]}px`, text: edge.label
-  }))
-}
+// ---------- The workflow: a small world with all nine agents ----------
 
 function workflowPanel(doc, crew, now, selected) {
-  const flow = workflow(crew, now)
-  const live = [flow.start, ...flow.makers, flow.review, flow.guard].filter(agent => agent.working)
-  return panel(doc, 'nightFlow', 'How the work moves',
-    tag(doc, live.length ? live.map(agent => agent.name).join(' and ') + ' on shift' : crew.ended ? 'Shift ended' : 'Between jobs', live.length ? 'green' : ''),
-    h(doc, 'p', { class: 'flowIntro', text: 'Scout picks a job, the makers build it, Reviewer challenges it and Sentinel re-tests the branch. Lines that go back are labelled. Select an agent to see its results.' }),
-    h(doc, 'div', { class: 'flowBoard', role: 'group', 'aria-label': 'Workflow of the nine agents' },
-      flowLines(doc, flow), flowLabels(doc, flow),
-      h(doc, 'ol', { class: 'flowStage' },
-        flowNode(doc, crew, flow.start, selected, 'cell-start'),
-        h(doc, 'li', { class: 'flowCell cell-makers', 'data-cell': 'makers' },
-          h(doc, 'div', { class: 'flowGroup' },
-            h(doc, 'span', { class: 'groupLabel', text: 'Makers' }),
-            h(doc, 'ol', { class: 'flowMakers' }, flow.makers.map(agent => flowNode(doc, crew, agent, selected))))),
-        flowNode(doc, crew, flow.review, selected, 'cell-review'),
-        flowNode(doc, crew, flow.guard, selected, 'cell-guard'),
-        endNode(doc, flow.end))),
-    h(doc, 'ul', { class: 'flowReturns', 'aria-label': 'Paths that go back' }, flow.returns.map(item => h(doc, 'li', { class: item.active ? 'is-active' : '', 'data-edge': item.id, text: item.text }))))
+  return h(doc, 'section', { class: 'panel nightPanel nightFlow' },
+    h(doc, 'div', { class: 'panelHead' },
+      h(doc, 'div', {}, h(doc, 'h2', { text: 'The crew at work' }), h(doc, 'p', { class: 'stageCaption', id: 'stageCaption', text: stageCaption(crew, now) })),
+      h(doc, 'div', { class: 'stageTools', role: 'group', 'aria-label': 'Zoom' },
+        h(doc, 'button', { type: 'button', class: 'iconButton', 'data-do': 'zoomout', 'aria-label': 'Zoom out', text: '−' }),
+        h(doc, 'button', { type: 'button', class: 'iconButton', 'data-do': 'zoomin', 'aria-label': 'Zoom in', text: '+' }),
+        h(doc, 'button', { type: 'button', class: 'button', 'data-do': 'zoomfit', text: 'Fit' }))),
+    h(doc, 'div', { class: 'stage', id: 'stage', tabindex: '0', 'aria-label': 'Drag to look around. Select an agent for details.' }, renderStage(doc, { crew, now, selected })))
 }
 
 // ---------- Results of one agent ----------
@@ -184,21 +124,25 @@ function resultItem(doc, crew, row) {
       row.canView ? changeButton(doc, crew, row) : null))
 }
 
-function resultsPanel(doc, crew, selected) {
-  const result = selected ? agentResults(crew, selected) : null
-  if (!result) {
-    return h(doc, 'section', { class: 'panel nightPanel nightResults', id: 'nightResults', 'aria-live': 'polite' },
-      h(doc, 'div', { class: 'panelHead' }, h(doc, 'h2', { text: 'Results by agent' })),
-      h(doc, 'p', { class: 'empty', text: 'Select an agent in the workflow to see what it accepted, found clean or sent back tonight.' }))
-  }
-  return h(doc, 'section', { class: 'panel nightPanel nightResults', id: 'nightResults', 'data-agent': result.id, 'aria-live': 'polite' },
+// Shows the agent chosen in the dropdown, or the one that finished something last.
+export function defaultResultsAgent(crew) {
+  return pickAgent(acceptedList(crew)[0]?.agent) ?? 'builder'
+}
+
+function resultsPanel(doc, crew, chosen) {
+  const result = agentResults(crew, pickAgent(chosen) ?? defaultResultsAgent(crew))
+  const rest = result.rows.slice(VISIBLE_CHANGES)
+  const items = rows => h(doc, 'ol', { class: 'nightItems' }, rows.map(row => resultItem(doc, crew, row)))
+  return h(doc, 'section', { class: 'panel nightPanel nightResults', id: 'nightResults', 'data-agent': result.id },
     h(doc, 'div', { class: 'panelHead' },
-      h(doc, 'h2', { text: result.name + ' tonight' }),
-      tag(doc, `${result.accepted} accepted, ${result.clean} clean, ${result.held} held`, result.held ? 'amber' : result.accepted ? 'green' : '')),
-    h(doc, 'p', { class: 'resultsDoes', text: result.does }),
-    result.rows.length
-      ? h(doc, 'ol', { class: 'nightItems' }, result.rows.map(row => resultItem(doc, crew, row)))
-      : h(doc, 'p', { class: 'empty', text: result.name + ' has no results yet tonight.' }))
+      h(doc, 'h2', { text: 'Results by agent' }),
+      dropdown(doc, {
+        id: 'resultsAgent', label: 'Agent', value: result.id,
+        options: agentBoard(crew).map(agent => ({ value: agent.id, label: agent.name, note: String(agentResults(crew, agent.id).rows.length), icon: h(doc, 'span', { class: 'optIcon ' + agent.tone }, robot(doc, agent.id)) }))
+      })),
+    h(doc, 'p', { class: 'resultsDoes' }, result.does + '. ', h(doc, 'span', { class: 'resultsTally', text: `${result.accepted} accepted, ${result.clean} clean, ${result.held} sent back.` })),
+    result.rows.length ? items(result.rows.slice(0, VISIBLE_CHANGES)) : h(doc, 'p', { class: 'empty', text: result.name + ' has no results yet tonight.' }),
+    rest.length ? h(doc, 'details', { class: 'moreItems' }, h(doc, 'summary', { text: `Show ${plural(rest.length, 'earlier result')}` }), items(rest)) : null)
 }
 
 // ---------- Results through the night ----------
@@ -246,15 +190,15 @@ function ruleItem(doc, row, decide) {
 }
 
 // The panels near the top of a night page: rules waiting for a decision, then the rules already approved.
-export function contractPanels(doc, contracts) {
+export function contractPanels(doc, contracts, only = null) {
   const groups = contractGroups(contracts)
   const out = []
-  if (groups.waiting.length) {
+  if (groups.waiting.length && only !== 'approved') {
     out.push(panel(doc, 'nightRules nightWaiting', 'Rules waiting for you', tag(doc, String(groups.waiting.length), 'amber'),
       h(doc, 'p', { class: 'ruleNote', text: CONTRACT_NOTE }),
       h(doc, 'ol', { class: 'nightItems' }, groups.waiting.map(row => ruleItem(doc, row, true)))))
   }
-  if (groups.approved.length) {
+  if (groups.approved.length && only !== 'waiting') {
     out.push(panel(doc, 'nightRules nightApproved', 'Rules you approved', tag(doc, String(groups.approved.length), 'green'),
       h(doc, 'ol', { class: 'nightItems' }, groups.approved.map(row => ruleItem(doc, row, false)))))
   }
@@ -342,14 +286,15 @@ function sentPanel(doc, crew) {
   return panel(doc, 'nightSent', 'Sent back', tag(doc, String(rows.length), rows.length ? 'amber' : 'green'), body)
 }
 
-export function renderNightPage(doc, { crews = [], crew, now = Date.now(), selected = null }) {
+export function renderNightPage(doc, { crews = [], crew, now = Date.now(), selected = null, results = null }) {
   return h(doc, 'div', { class: 'crewPage nightPage', 'data-crew': crew.id },
     olderBanner(doc, crews, crew, now),
     hero(doc, crew, now),
-    contractPanels(doc, crew.contracts),
+    contractPanels(doc, crew.contracts, 'waiting'),
     strip(doc, crew),
     workflowPanel(doc, crew, now, pickAgent(selected)),
-    resultsPanel(doc, crew, pickAgent(selected)),
+    resultsPanel(doc, crew, results),
+    contractPanels(doc, crew.contracts, 'approved'),
     chartPanel(doc, crew, now),
     h(doc, 'div', { class: 'nightCols' }, accepted(doc, crew), bugs(doc, crew)),
     h(doc, 'div', { class: 'nightCols' }, feedPanel(doc, crew), sentPanel(doc, crew)))
@@ -448,6 +393,7 @@ export function tickNight(root, crew, now) {
   set('#nightOf', info.of)
   set('#nightLeft', info.left)
   set('#nightNow', info.sentence)
+  set('#stageCaption', stageCaption(crew, now))
   set('#nightVerdict', morningVerdict(crew, now))
   root.querySelector('#nightBar')?.setAttribute('style', '--p:' + info.pct.toFixed(2) + '%')
   root.querySelector('.shiftBar')?.setAttribute('aria-valuenow', String(Math.round(info.pct)))

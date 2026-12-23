@@ -31,6 +31,8 @@ const assets = new Map([
   ['/history-format.js', ['history-format.js', 'text/javascript']], ['/history-view.js', ['history-view.js', 'text/javascript']],
   ['/crew-format.js', ['crew-format.js', 'text/javascript']], ['/crew-view.js', ['crew-view.js', 'text/javascript']],
   ['/night-format.js', ['night-format.js', 'text/javascript']], ['/night-view.js', ['night-view.js', 'text/javascript']],
+  ['/stage.js', ['stage.js', 'text/javascript']], ['/drawer.js', ['drawer.js', 'text/javascript']],
+  ['/dropdown.js', ['dropdown.js', 'text/javascript']], ['/design.css', ['design.css', 'text/css']],
   ['/sky.js', ['sky.js', 'text/javascript']], ['/style.css', ['style.css', 'text/css']]
 ])
 const stat = path => lstatSync(path, { throwIfNoEntry: false })

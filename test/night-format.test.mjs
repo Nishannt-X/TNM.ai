@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {
   DASH, NIGHT_AGENTS, acceptedByAgent, acceptedList, acceptedJobs, agentBoard, agentInfo, beforeNow, bugRows, commitUrl, counts, describeNight, heldJobs,
   heroInfo, hoursObserved, isNight, longestSilence, morningVerdict, nightFeed, nightStatus, notWorked, nowSentence, plural, proofFacts, sentBack,
-  shortSha, splitMetric, stepOf, whenText, changeJobs, badgeOf, tookText, agentResults, activePath, workflow, FLOW_EDGES, FLOW_SIZE, MAKERS, pickAgent,
+  shortSha, splitMetric, stepOf, whenText, changeJobs, badgeOf, tookText, agentResults, activePath, pickAgent,
   resultsChart, ruleState, contractGroups, CONTRACT_NOTE
 } from '../src/ui/night-format.js'
 import { HOUR, PR, T0, emptyCrew, finishedCrew, iso, runningCrew, sha } from './night-fixtures.mjs'
@@ -337,28 +337,6 @@ test('rules drafted and bugs proved are accepted work, not accepted changes', ()
   assert.match(nowSentence({ ...crew, ended: T0 + HOUR }, NOW), /^The shift is complete\. 5 changes accepted, 4 sent back\.$/)
 })
 
-test('the workflow keeps all nine agents, the end node and the four return paths', () => {
-  const flow = workflow(runningCrew(), NOW)
-  assert.deepEqual([flow.start.id, ...flow.makers.map(m => m.id), flow.review.id, flow.guard.id], ['scout', ...MAKERS, 'reviewer', 'sentinel'])
-  assert.deepEqual(MAKERS, ['builder', 'hunter', 'fixer', 'keeper', 'sonar', 'mutation'])
-  assert.deepEqual([flow.end.name, flow.end.big, flow.end.unit, flow.end.branch], ['Night branch', '5', 'accepted changes', 'night/corner-shop'])
-  assert.deepEqual(flow.end.pr, { label: 'Draft PR #7', url: PR })
-  assert.equal(workflow(runningCrew({ jobs: runningCrew().jobs.slice(0, 1) }), NOW).end.unit, 'accepted change')
-  assert.equal(workflow(emptyCrew(), T0).end.pr, null)
-  assert.deepEqual(flow.edges.filter(e => e.kind === 'return').map(e => [e.from, e.to, e.label]), [
-    ['hunter', 'fixer', 'failing test'], ['fixer', 'keeper', 'new rule'], ['sentinel', 'scout', 'new scan'], ['reviewer', 'makers', 'sent back']
-  ])
-  assert.deepEqual(flow.returns.map(r => r.text), [
-    'Bug Hunter to Fixer: failing test', 'Fixer to Contract Keeper: new rule', 'Sentinel to Scout: new scan', 'Reviewer to the makers: sent back'
-  ])
-  assert.equal(flow.edges.filter(e => e.kind === 'forward').length, 4)
-  assert.ok(flow.edges.every(e => e.d.startsWith('M') && e.arrow.split(' ').length === 3))
-  assert.deepEqual(FLOW_SIZE, { width: 1000, height: 604 })
-  assert.equal(FLOW_EDGES.length, 8)
-  assert.equal(flow.start.lit, false)
-  assert.equal(flow.makers[2].lit, true)
-})
-
 test('the path in use follows the step, the round and what just happened', () => {
   const crew = runningCrew()
   const at = (patch, time = NOW) => activePath({ ...crew, ...patch }, time)
@@ -379,9 +357,6 @@ test('the path in use follows the step, the round and what just happened', () =>
   assert.deepEqual(at({ ended: T0 + HOUR }), none)
   assert.deepEqual(at({}, NOW + HOUR), none)
   assert.deepEqual(at({ timeline: [{ at: iso(5), role: 'shift', event: 'waiting', data: {} }] }), none)
-  assert.deepEqual(workflow({ ...crew, current: { ...crew.current, step: 'review1' } }, NOW).edges.filter(e => e.active).map(e => e.id), ['makers-reviewer'])
-  assert.equal(workflow({ ...crew, current: { ...crew.current, step: 'review1' } }, NOW).returns.every(r => r.active === false), true)
-  assert.equal(workflow({ ...crew, current: { ...crew.current, step: 'work2' } }, NOW).returns.find(r => r.id === 'reviewer-makers').active, true)
 })
 
 test('an agent id from the address must be one of the nine', () => {
