@@ -416,3 +416,43 @@ test('a feature needs proof from mutation, a mutation job from its survivors', a
   assert.match(mutation.proof, /^\d+ of \d+ surviving mutants now caught$/)
   assert.match(g.calls.work[0].prompt, /Surviving mutants/)
 })
+
+// ---------- working together ----------
+
+const reviewSays = extra => `RESULT: ${JSON.stringify({ verdict: 'request_changes', risk: 'high', notes: 'refunds are wrong', ...extra })}`
+const outside = { module: 'shop/other.mjs', title: 'Rounds twice', expected: '1', actual: '2' }
+
+test('the reviewer can pause a job for a bug in other code, but not for a problem in the change itself', async t => {
+  const make = blockedBy => setup(t, { work: Array(3).fill(edit('shop/cart.mjs', 'return 5', 'return 5.0')), review: Array(3).fill(() => reviewSays({ blockedBy })) })
+  const env = await make(outside)
+  const paused = await env.run()
+  assert.equal(paused.status, 'blocked')
+  assert.deepEqual([paused.blocked.by, paused.blocked.module, paused.rounds], ['reviewer', 'shop/other.mjs', 1])
+  assert.match(paused.reason, /Paused: Rounds twice in shop\/other\.mjs/)
+  assert.match(paused.patch, /5\.0/)
+  for (const bad of [{ ...outside, module: 'shop/cart.mjs' }, { ...outside, module: '../x.mjs' }, { ...outside, expected: '' }, null]) {
+    const other = await make(bad)
+    assert.equal((await other.run()).status, 'held')
+  }
+})
+
+test('agents ask each other for help, with only known helpers and real module names', async t => {
+  const handoffs = [{ to: 'hunter', module: 'shop/other.mjs', reason: 'Same rounding' }, { to: 'boss', module: 'shop/a.mjs', reason: 'x' }, { to: 'mutation', module: '/etc/passwd', reason: 'x' }, { to: 'mutation', module: 'shop/a.mjs', reason: ' ' }]
+  const env = await setup(t, { work: [edit('shop/cart.mjs', 'return 5', 'return 5.0')], review: [() => `RESULT: ${JSON.stringify({ verdict: 'approve', risk: 'low', notes: '', handoffs })}`] })
+  const result = await env.run()
+  assert.equal(result.status, 'accepted')
+  assert.deepEqual(result.handoffs, [{ to: 'hunter', from: 'reviewer', module: 'shop/other.mjs', reason: 'Same rounding' }])
+})
+
+test('a paused job starts from its earlier work, or afresh when that no longer fits', async t => {
+  const patch = '--- a/shop/cart.mjs\n+++ b/shop/cart.mjs\n@@ -1,4 +1,4 @@\n'
+  const first = await setup(t, { work: [edit('shop/cart.mjs', 'return 5', 'return 5.0')], review: [() => reviewSays({ blockedBy: outside })] })
+  const { patch: saved } = await first.run()
+  const seen = []
+  const look = (prompt, cwd) => { seen.push(readFileSync(join(cwd, 'shop/cart.mjs'), 'utf8').includes('5.0')); return edit('shop/cart.mjs', 'return 5', 'return 5 // ok')(prompt, cwd) }
+  for (const startPatch of [saved, patch + 'nonsense']) {
+    const env = await setup(t, { work: [look], review: [() => APPROVE] })
+    assert.equal((await env.run({ startPatch })).status, 'accepted')
+  }
+  assert.deepEqual(seen, [true, false])
+})

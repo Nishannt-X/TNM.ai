@@ -17,6 +17,7 @@ const ROUNDS = [1, 2, 3]
 const PATCH_LIMIT = 60000
 const CHECKPOINT_PHASES = new Set(['after_superstep', 'finished'])
 const MAX_BUGS = 10
+const SHOP_MODULE = /^shop\/[\w-]+\.mjs$/
 
 function clip(text, max) {
   const value = String(text ?? '')
@@ -182,6 +183,9 @@ export function buildWorkPrompt(job, feedback = '') {
     kind.judged,
     'A strict senior reviewer then reads your patch and the check results.',
     '',
+    ...(job.kind === 'bughunt' || job.kind === 'contract' ? [] : ['# If saved code elsewhere is broken', 'If this job cannot be done right because a module outside it breaks its contract, do not work around it. Stop, and add "blockedBy": {"module": "shop/x.mjs", "title": "...", "expected": "...", "actual": "..."} with the exact input. The job pauses, the bug is proved and fixed, and then you continue with your work so far.', '']),
+    '# Calling in another agent',
+    'You are part of a crew. When you see something in saved code that another agent should look at, ask for it with "handoffs": [{"to": "hunter" or "mutation", "module": "shop/x.mjs", "reason": "..."}]. Use hunter for behaviour that looks wrong, and mutation for tests that would miss a mistake. Ask only with a concrete reason.', '',
     '# When you are done',
     'End your reply with exactly one last line:',
     `RESULT: {"summary": "what you did in one or two plain sentences",${job.kind === 'contract' ? ' "title": "the rule in a few words", "rule": "the rule in one plain sentence", "why": "what went wrong, and what it would have cost the shop",' : ''} "bugs": [{"title": "...", "module": "shop/x.mjs", "expected": "...", "actual": "...", "spec": "the spec sentence"}]}`,
@@ -226,6 +230,12 @@ export function buildReviewPrompt({ job, patch, check }) {
     ...(job.kind === 'contract' ? ['For a contract, request changes if the rule goes beyond shop/SPEC.md, only covers the single reported case, or is unclear to a person who must approve it.'] : []),
     ...(hunter ? ['For a bug hunt, confirm that the spec sentence quoted in each test really supports that failing test. If a test demands behaviour the spec does not state, request changes and name the test.'] : []),
     '',
+    '# What happens to a problem you find',
+    'Decide where it belongs:',
+    '- It is in this patch: request changes. The same agent fixes it.',
+    '- It is in SAVED code outside this patch, and this change cannot be right until that is fixed: request changes and add "blockedBy": {"module": "shop/x.mjs", "title": "...", "expected": "...", "actual": "..."} with the exact input. This job pauses until that bug is proved and fixed.',
+    '- It is in saved code but does not affect this change, or the mistake you found here probably exists in other modules too: add "handoffs": [{"to": "hunter", "module": "shop/x.mjs", "reason": "..."}]. For tests that would miss a mistake, use "to": "mutation".',
+    '',
     'End with exactly one last line:',
     'RESULT: {"verdict": "approve" or "request_changes", "risk": "low" or "medium" or "high", "notes": "short and concrete, including what you tried"}'
   ]
@@ -235,10 +245,10 @@ export function buildReviewPrompt({ job, patch, check }) {
 // ---------- state passed between steps ----------
 
 function initialState() {
-  return { round: 0, accepted: false, clean: false, summary: '', bugs: [], check: null, review: null, workError: '', patchSha: '', failures: [], draft: null }
+  return { round: 0, accepted: false, clean: false, summary: '', bugs: [], check: null, review: null, workError: '', patchSha: '', failures: [], draft: null, handoffs: [], blocked: null }
 }
 
-const finished = state => state.accepted || state.clean
+const finished = state => state.accepted || state.clean || state.blocked
 
 function cleanBugs(bugs) {
   if (!Array.isArray(bugs)) return []
@@ -248,6 +258,26 @@ function cleanBugs(bugs) {
       title: clip(bug.title, 200), module: clip(bug.module ?? '', 120), expected: clip(bug.expected ?? '', 400),
       actual: clip(bug.actual ?? '', 400), spec: clip(bug.spec ?? '', 400)
     }))
+}
+
+const HELPERS = new Set(['hunter', 'mutation'])
+
+// Requests to other agents: who should look at which saved module, and why.
+function cleanHandoffs(list, from) {
+  return (Array.isArray(list) ? list : []).filter(item => HELPERS.has(item?.to) && SHOP_MODULE.test(item?.module ?? '') && typeof item.reason === 'string' && item.reason.trim())
+    .slice(0, 3).map(item => ({ to: item.to, from, module: item.module, reason: clip(item.reason.trim(), 300) }))
+}
+
+function mergeHandoffs(known, more) {
+  return [...known, ...more.filter(item => !known.some(old => old.to === item.to && old.module === item.module))].slice(0, MAX_BUGS)
+}
+
+// "This cannot work because saved code elsewhere is wrong." Only for code outside the job, and only with evidence.
+function cleanBlock(value, from, job, files) {
+  if (['bughunt', 'contract'].includes(job.kind) || !SHOP_MODULE.test(value?.module ?? '')) return null
+  if (value.module === job.module || files.some(file => file.path === value.module)) return null
+  const [bug] = cleanBugs([value])
+  return bug?.expected && bug.actual ? { ...bug, by: from } : null
 }
 
 function mergeBugs(known, more) {
@@ -296,9 +326,9 @@ function resetCheckpoint(dir) {
 
 /**
  * Run one job through up to three rounds of work, independent checks and review.
- * @param {{ job: any, dir: string, from: string, modulesDir?: string, workers: { work: Function, review: Function, verify: Function }, log?: Function }} input
+ * @param {{ job: any, dir: string, from: string, modulesDir?: string, workers: { work: Function, review: Function, verify: Function }, log?: Function, startPatch?: string }} input
  */
-export async function runJob({ job, dir, from, modulesDir, workers, log = () => {} }) {
+export async function runJob({ job, dir, from, modulesDir, workers, log = () => {}, startPatch = '' }) {
   mkdirSync(dir, { recursive: true })
   const ws = join(dir, 'ws')
   const scratch = join(dir, 'scratch')
@@ -314,7 +344,15 @@ export async function runJob({ job, dir, from, modulesDir, workers, log = () => 
     rmSync(ws, { recursive: true, force: true })
   }
   if (found.state !== 'valid') resetCheckpoint(dir)
-  if (!existsSync(join(ws, '.git'))) await createWorkspace({ from, to: ws, modulesDir })
+  if (!existsSync(join(ws, '.git'))) await openWorkspace()
+
+  // A job that was paused picks up its earlier work, unless the code has changed too much for that.
+  async function openWorkspace() {
+    if (startPatch) {
+      try { return await applyToCopy({ from, to: ws, patch: startPatch, modulesDir }) } catch { log('job', 'fresh_start', { job, reason: 'The earlier work no longer fits' }) }
+    }
+    return createWorkspace({ from, to: ws, modulesDir })
+  }
 
   /** @type {any} */
   let state
@@ -392,6 +430,8 @@ export async function runJob({ job, dir, from, modulesDir, workers, log = () => 
         const { text, result } = normalizeOutput(await workers.work(buildWorkPrompt(job, feedback), ws))
         next.summary = clip(result?.summary ?? text.trim().split('\n').at(-1) ?? '', 600)
         next.bugs = job.kind === 'bughunt' ? cleanBugs(result?.bugs) : mergeBugs(state.bugs, cleanBugs(result?.bugs))
+        next.handoffs = mergeHandoffs(state.handoffs, cleanHandoffs(result?.handoffs, job.agent))
+        next.blocked = cleanBlock(result?.blockedBy, job.agent, job, (await readPatch(ws)).files)
         if (job.kind === 'contract') next.draft = { title: clip(result?.title ?? '', 120), rule: clip(result?.rule ?? '', 400), why: clip(result?.why ?? '', 400) }
       } catch (error) {
         if (hasKind(error)) throw error
@@ -419,20 +459,24 @@ export async function runJob({ job, dir, from, modulesDir, workers, log = () => 
 
     async function doReview(round, state) {
       if (finished(state) || !state.check?.ok) return state
-      const { patch } = await readPatch(ws)
+      const { patch, files } = await readPatch(ws)
       let review
+      let more = null
       try {
         // The Reviewer experiments in its own copy, so nothing it does can reach the change under review.
         const copy = join(dir, 'review')
         await applyToCopy({ from, to: copy, patch, modulesDir })
-        review = reviewFrom(await workers.review(buildReviewPrompt({ job, patch, check: state.check }), copy))
+        const reply = await workers.review(buildReviewPrompt({ job, patch, check: state.check }), copy)
+        review = reviewFrom(reply)
+        more = normalizeOutput(reply).result
         rmSync(copy, { recursive: true, force: true })
       } catch (error) {
         if (hasKind(error)) throw error
         review = { verdict: 'request_changes', risk: 'high', notes: 'Reviewer failed: ' + clip(String(error?.message ?? error), 300) }
       }
       log('review', review.verdict, { job, round, risk: review.risk })
-      return { ...state, review, accepted: review.verdict === 'approve' }
+      const accepted = review.verdict === 'approve'
+      return { ...state, review, accepted, handoffs: mergeHandoffs(state.handoffs, cleanHandoffs(more?.handoffs, 'reviewer')), blocked: accepted ? null : cleanBlock(more?.blockedBy, 'reviewer', job, files) }
     }
 
     const { workflow } = defineWorkflow({ id: 'crew-job-' + identity.jobId, name: 'Crew job', steps })
@@ -473,7 +517,8 @@ export async function runJob({ job, dir, from, modulesDir, workers, log = () => 
   async function assemble(state) {
     // Always read the patch again: it is what the workspace holds after the last accepted check.
     const { patch, files } = await readPatch(ws)
-    const base = { patch, files, proof: state.check?.proof ?? '', summary: state.summary, review: state.review, rounds: state.round, bugs: state.bugs ?? [], failures: state.failures ?? [], draft: state.draft ?? null }
+    const base = { patch, files, proof: state.check?.proof ?? '', summary: state.summary, review: state.review, rounds: state.round, bugs: state.bugs ?? [], failures: state.failures ?? [], draft: state.draft ?? null, handoffs: state.handoffs ?? [], blocked: state.blocked ?? null }
+    if (state.blocked) return { status: 'blocked', ...base, reason: `Paused: ${state.blocked.title} in ${state.blocked.module} has to be fixed first` }
     if (state.clean) return { status: 'clean', ...base, patch: '', files: [], reason: '' }
     if (state.accepted && sha(patch) === state.patchSha) return { status: 'accepted', ...base, reason: '' }
     if (state.accepted) return { status: 'held', ...base, reason: 'The workspace changed after the last accepted check' }

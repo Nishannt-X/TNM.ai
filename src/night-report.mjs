@@ -19,7 +19,7 @@ export function agentRows(state) {
     const mine = jobs.filter(job => job.agent === agent.id)
     const accepted = mine.filter(job => DONE.includes(job.status)).length
     const row = {
-      ...agent, tried: mine.length, accepted, held: mine.length - accepted,
+      ...agent, tried: mine.length, accepted, held: mine.filter(job => job.status === 'held').length,
       status: activeAgent(current) === agent.id ? 'working' : 'idle', doing: activeAgent(current) === agent.id ? current.title : null
     }
     return { ...row, ...metricFor(agent.id, { mine, accepted, counts, bugs }) }
@@ -62,6 +62,7 @@ export function renderNightReport(state, now = Date.now()) {
   const { jobs, bugs, contracts = [], before, name, started, ended, pr, branch, stats } = state
   const accepted = jobs.filter(job => job.status === 'accepted' && job.commit)
   const held = jobs.filter(job => job.status === 'held')
+  const paused = jobs.filter(job => job.status === 'blocked')
   const hours = (((ended ?? now) - started) / 3600000).toFixed(1)
   const lines = [`# Morning report: ${name}`, '', `**${plural(accepted.length, 'change')} accepted in ${hours} hours.** ${pr ? `They are on [draft PR #${pr.number}](${pr.url}), branch \`${branch}\`, waiting for you.` : `They are on local branch \`${branch}\`.`} Nothing was merged.`, '', ...comparison(before, state.now), '']
   lines.push('## Accepted', '', ...(accepted.length ? accepted.map(job => `- **${job.title}** (${job.agent}, \`${job.commit.slice(0, 7)}\`): ${job.summary || 'no summary'} Proof: ${job.proof || 'suite passed'}.`) : ['Nothing passed every check.']), '')
@@ -70,6 +71,7 @@ export function renderNightReport(state, now = Date.now()) {
   const active = contracts.filter(contract => contract.status === 'approved')
   if (waiting.length) lines.push('## Rules waiting for your approval', '', 'Approve a rule once and every later change has to pass its test, tonight and on later nights.', '', ...waiting.map(contract => `- **${contract.title}** (${contract.id}): ${contract.rule} Why: ${contract.why} Proof: ${contract.proof}.`), '')
   if (active.length) lines.push('## Rules you approved', '', ...active.map(contract => `- **${contract.title}**: ${contract.rule}${contract.note ? ` Not enforced: ${contract.note}` : ''}`), '')
+  if (paused.length) lines.push('## Jobs that paused for a bug in other code', '', ...paused.map(job => `- ${job.title}: ${oneLine(job.reason)}. ${jobs.some(later => later.key === job.key && later.status === 'accepted') ? 'It went on after the fix and was accepted.' : 'It has not been finished yet.'}`), '')
   lines.push('## What did not work', '')
   lines.push(...(held.length ? held.map(job => `- ${job.title}, try ${job.attempt}: ${oneLine(job.reason) || 'no reason recorded'}`) : ['- No job was rejected.']))
   if (stats.restarts) lines.push(`- The supervisor restarted ${plural(stats.restarts, 'time')} and resumed from its saved steps.`)

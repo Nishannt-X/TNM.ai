@@ -30,7 +30,7 @@ function world() {
     runShopSuite: async () => ({ ok: true, pass: 24 + git.messages.length, fail: 0, failures: [] }),
     ciStatus: async () => 'passed', ensureDraft: async () => ({ number: 7, url: 'https://github.com/x/y/pull/7' }),
     sonarStatus: async ({ sha }) => ({ fresh: true, revision: sha, gate: 'OK', failing: [], issues: [], total: 3 - git.messages.length, coverage: 90 }),
-    agent: async () => ({ text: '', result: { verdict: 'approve' } })
+    ask: async () => '', agent: async () => ({ text: '', result: { verdict: 'approve' } })
   }
   return { root, git, deps, dir, read: name => readFileSync(join(root, 'runs/n1', name), 'utf8'), clean: () => rmSync(root, { recursive: true, force: true }) }
 }
@@ -88,6 +88,45 @@ test('a night builds a feature, proves a bug, fixes it, and reports every step',
     assert.deepEqual(inspectCrewLog(rows, { minMs: 1000 }).findings, [])
     assert.equal((await runNight(FLAGS, { ...w.deps, runJob })).ended, state.ended)
     await assert.rejects(runNight(['n1', '--hours', '2'], w.deps), /settings changed/)
+  } finally { w.clean() }
+})
+
+test('a job pauses for a bug in other code, the crew settles it, and the job goes on with its earlier work', async () => {
+  const w = world()
+  const seen = []
+  const starts = []
+  const runJob = async ({ job, startPatch }) => {
+    seen.push(job.kind)
+    starts.push(startPatch)
+    const bug = { title: 'Tax rounds twice', module: 'shop/tax.mjs', expected: '2', actual: '1' }
+    if (job.kind === 'feature' && seen.length === 1) return { status: 'blocked', patch: 'work so far', files: [], rounds: 1, reason: 'Paused: tax', blocked: { ...bug, by: 'reviewer' }, handoffs: [{ to: 'mutation', from: 'reviewer', module: 'shop/tax.mjs', reason: 'No test for a zero rate' }] }
+    if (job.kind === 'bughunt') return { status: 'accepted', patch: 't', files: [{ path: 'test/shop-bug-tax.test.mjs' }], proof: 'fails', summary: 's', rounds: 1, bugs: [bug] }
+    if (job.kind === 'contract') return { status: 'held', reason: 'no', files: [], rounds: 3 }
+    return { status: 'accepted', patch: job.kind === 'feature' ? 'write shop/giftcards.mjs' : 'write shop/tax.mjs', files: [], proof: '1 of 1', summary: 's', rounds: 1 }
+  }
+  try {
+    for (const id of ['J002', 'J003']) mkdirSync(join(w.root, `runs/n1/jobs/${id}/from`), { recursive: true })
+    const state = await runNight(FLAGS, { ...w.deps, runJob, unfixedCopy: async () => {}, mutationScore: async () => ({ killed: 9, total: 10, score: 0.95, survivors: [{ id: 'm1' }] }) })
+    assert.deepEqual(seen.slice(0, 3), ['feature', 'bughunt', 'bugfix'])
+    const again = seen.indexOf('feature', 1)
+    assert.equal(starts[again], 'work so far')
+    assert.deepEqual([state.jobs[0].status, state.jobs[0].waitsFor], ['blocked', 'B1'])
+    assert.equal(state.jobs.find(job => job.key === 'SHOP-1' && job.status === 'accepted').attempt, 1)
+    assert.equal(state.jobs.find(job => job.kind === 'tests').askedBy, 'reviewer')
+    assert.equal(state.requests[0].done, true)
+    assert.match(w.read('night-shift.log'), /bug\.noticed[\s\S]*tests\.asked/)
+    assert.match(w.read('morning-report.md'), /Paused/)
+  } finally { w.clean() }
+})
+
+test('Scout chooses among the jobs, and its reason is kept', async () => {
+  const w = world()
+  try {
+    const state = await runNight([...FLAGS, '--no-push'], {
+      ...w.deps, ask: async prompt => prompt.includes('Hunt for bugs in tax.mjs') ? `RESULT: {"pick": ${/(\d+)\. \[hunter\]/.exec(prompt)[1]}, "why": "Tax touches money"}` : '',
+      runJob: async () => ({ status: 'clean', files: [], rounds: 1 })
+    })
+    assert.deepEqual([state.jobs[0].kind, state.jobs[0].why], ['bughunt', 'Tax touches money'])
   } finally { w.clean() }
 })
 

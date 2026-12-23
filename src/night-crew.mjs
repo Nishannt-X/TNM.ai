@@ -12,10 +12,11 @@ import { mutationScore, runNode, runShopSuite, verifyJob } from './checks.mjs'
 import { openContracts } from './contracts.mjs'
 import { runJob } from './job.mjs'
 import { activeAgent, agentRows, renderNightDigest, renderNightReport } from './night-report.mjs'
-import { nextJob } from './planner.mjs'
+import { candidates } from './planner.mjs'
+import { chooseJob } from './scout.mjs'
 import { ciStatus, ensureDraft, sonarStatus } from './remote.mjs'
 import { makeNewFilePatch, parseLcov, summarizeCoverage } from './testgap.mjs'
-import { agent, configureRouter, routerStatus } from './worker.mjs'
+import { agent, ask, configureRouter, routerStatus } from './worker.mjs'
 import { applyToCopy, git, openIntegration } from './workspace.mjs'
 
 const repoDir = resolve(import.meta.dirname, '..')
@@ -86,7 +87,7 @@ async function coverageOf(dir, scratch, modulesDir) {
 
 const defaults = {
   repoDir, runsDir: join(repoDir, 'runs'), signals: true, pollMs: POLL_MS, lastStartMs: LAST_START_MS, sleep,
-  openIntegration, openContracts, unfixedCopy, runJob, verifyJob, mutationScore, runShopSuite, coverageOf, ciStatus, ensureDraft, sonarStatus, agent
+  openIntegration, openContracts, unfixedCopy, runJob, verifyJob, mutationScore, runShopSuite, coverageOf, ciStatus, ensureDraft, sonarStatus, agent, ask, chooseJob
 }
 
 /** @param {string[]} argv @param {Partial<typeof defaults>} [overrides] */
@@ -104,7 +105,7 @@ export async function runNight(argv, overrides = {}) {
   if (prior?.ended) return prior
   const state = prior ?? {
     config, version: 2, name: opts.name, target: 'Corner Shop', branch, started: Date.now(), ended: null, cycle: 0, boots: 0, pr: null, headSha: null, pushedSha: null,
-    current: null, jobs: [], bugs: [], scores: {}, before: null, now: null, ci: null, sonar: null, lastStart: 0, localOnly: null,
+    current: null, jobs: [], bugs: [], requests: [], skips: {}, scores: {}, before: null, now: null, ci: null, sonar: null, lastStart: 0, localOnly: null,
     counts: { planned: 0, reviews: 0, approvals: 0, checks: 0, commits: 0, reverts: 0 },
     stats: { tirionCalls: 0, inputTokens: 0, outputTokens: 0, costUsd: 0, waits: 0, waitedMin: 0, restarts: 0, omegaCheckpoints: 0, omegaResumes: 0, heartbeats: 0 }
   }
@@ -122,7 +123,7 @@ export async function runNight(argv, overrides = {}) {
   function outputs() {
     persist()
     const mine = contracts.all().filter(contract => contract.run === opts.name || contract.commits[opts.name])
-    const { config: _config, scores: _scores, pushed: _pushed, lastStart: _lastStart, ...shown } = state
+    const { config: _config, scores: _scores, pushed: _pushed, skips: _skips, lastStart: _lastStart, ...shown } = state
     const jobs = state.jobs.map(({ patch: _patch, ...job }) => job)
     const bugs = state.bugs.map(({ patch: _patch, ...bug }) => bug)
     save(file('crew.json'), JSON.stringify({
@@ -259,12 +260,7 @@ export async function runNight(argv, overrides = {}) {
 
   function noteBugs(job, result) {
     if (job.kind === 'bughunt') return
-    for (const bug of result.bugs ?? []) {
-      if (!hashesOf(integration.dir)[bug.module] || state.bugs.some(b => b.module === bug.module && ['found', 'noticed'].includes(b.status))) continue
-      const record = { id: 'B' + (state.bugs.length + 1), status: 'noticed', module: bug.module, title: bug.title, expected: bug.expected, actual: bug.actual, items: [bug], foundBy: job.agent, commit: null }
-      state.bugs.push(record)
-      log('bus', 'published', { type: 'bug.noticed', from: job.agent, to: 'hunter', bug: record.id, module: bug.module, title: bug.title })
-    }
+    for (const bug of result.bugs ?? []) suspect({ ...bug, from: job.agent })
   }
 
   async function propose(job, result) {
@@ -310,6 +306,29 @@ export async function runNight(argv, overrides = {}) {
         await integration.reset(before)
         contracts.mark(contract.id, opts.name, null, message(error))
         log('keeper', 'error', { title: contract.title, message: message(error) })
+      }
+    }
+  }
+
+  // One open suspicion per module is enough: the Bug Hunter checks the whole module anyway.
+  function suspect({ module, title, expected = '', actual = '', from }) {
+    if (!hashesOf(integration.dir)[module]) return null
+    const known = state.bugs.find(b => b.module === module && ['found', 'noticed'].includes(b.status))
+    if (known) return known
+    const item = { title, module, expected, actual }
+    const bug = { id: 'B' + (state.bugs.length + 1), status: 'noticed', ...item, items: [item], foundBy: from, commit: null }
+    state.bugs.push(bug)
+    log('bus', 'published', { type: 'bug.noticed', from, to: 'hunter', bug: bug.id, module, title })
+    return bug
+  }
+
+  // Agents ask each other for help. Scout sees every open request when it chooses.
+  function takeHandoffs(result) {
+    for (const { to, from, module, reason } of result.handoffs ?? []) {
+      if (to === 'hunter') suspect({ module, title: reason, from })
+      else if (hashesOf(integration.dir)[module] && !state.requests.some(r => r.module === module && !r.done)) {
+        state.requests.push({ to, from, module, reason, done: false })
+        log('bus', 'published', { type: 'tests.asked', from, to, module, title: reason })
       }
     }
   }
@@ -398,7 +417,8 @@ export async function runNight(argv, overrides = {}) {
     try {
       if (job.data.unfixedDir && !existsSync(job.data.unfixedDir)) await deps.unfixedCopy({ dir: integration.dir, commit: job.data.fixCommit, to: job.data.unfixedDir })
       if (patch && !existsSync(from)) await applyToCopy({ from: integration.dir, to: from, patch, modulesDir })
-      result = await deps.runJob({ job, dir: jobDir, from, modulesDir, workers: workers(), log: onlyRealSteps() })
+      const paused = job.data.resumeFrom ? file(join('jobs', job.data.resumeFrom, 'paused.patch')) : ''
+      result = await deps.runJob({ job, dir: jobDir, from, modulesDir, startPatch: paused && existsSync(paused) ? readFileSync(paused, 'utf8') : '', workers: workers(), log: onlyRealSteps() })
     } catch (error) {
       log(job.agent, 'error', { job: job.id, message: message(error), kind: error?.kind ?? null })
       if (WAITING.has(error?.kind)) {
@@ -413,8 +433,16 @@ export async function runNight(argv, overrides = {}) {
     const record = {
       id: job.id, key: job.key, kind: job.kind, agent: job.agent, title: job.title, module: job.module, attempt: job.attempt, status: result.status,
       proof: result.proof ?? null, summary: result.summary ?? '', reason: result.reason ?? null, rounds: result.rounds ?? 0, review: result.review ?? null,
-      findings: job.data.findings?.length ?? 0, killed: job.kind === 'tests' && result.status === 'accepted' ? Number(/^\d+/.exec(result.proof ?? '')?.[0] ?? 0) : 0, commit: null, startedAt, endedAt: null
+      findings: job.data.findings?.length ?? 0, killed: job.kind === 'tests' && result.status === 'accepted' ? Number(/^\d+/.exec(result.proof ?? '')?.[0] ?? 0) : 0, commit: null, startedAt, endedAt: null,
+      why: job.why ?? '', askedBy: job.askedBy ?? null, waitsFor: null
     }
+    if (result.status === 'blocked') {
+      const bug = suspect({ ...result.blocked, from: result.blocked.by })
+      record.waitsFor = bug?.id ?? null
+      record.status = bug ? 'blocked' : 'held'
+      if (result.patch) save(join(jobDir, 'paused.patch'), result.patch)
+    }
+    if (job.kind === 'tests') for (const request of state.requests) if (request.module === job.module) request.done = true
     if (result.status === 'accepted' && !['bughunt', 'contract'].includes(job.kind)) {
       const outcome = await integrate(job, result)
       if (outcome.commit) record.commit = outcome.commit
@@ -427,6 +455,7 @@ export async function runNight(argv, overrides = {}) {
       await contracts.learn({ module: job.module, text: `${job.title} (${job.module}). First tries failed: ${result.failures.join(' | ')}. What passed: ${result.summary}` })
     }
     noteBugs(job, result)
+    takeHandoffs(result)
     record.endedAt = Date.now()
     state.jobs.push(record)
     log('release', record.status, { job: job.id, agent: job.agent, title: job.title, commit: record.commit, proof: record.proof, reason: record.reason, rounds: record.rounds })
@@ -441,6 +470,16 @@ export async function runNight(argv, overrides = {}) {
     return true
   }
 
+  // Scout reads the situation and picks one of the jobs that make sense now, with its reason.
+  async function choose(options) {
+    const remainingMin = Math.round((deadline - Date.now()) / 60000)
+    const { job, why, chosen } = await deps.chooseJob({ options, history: state.jobs, now: state.now, remainingMin, skips: state.skips, ask: deps.ask })
+    for (const option of options) state.skips[option.key] = option.key === job.key ? 0 : (state.skips[option.key] ?? 0) + 1
+    const earlier = state.jobs.findLast(done => done.key === job.key)
+    if (earlier?.status === 'blocked') job.data.resumeFrom = earlier.id
+    return { ...job, why, chosen, options: options.length }
+  }
+
   if (!state.now) await measure()
   await enforceContracts()
   await push()
@@ -453,10 +492,11 @@ export async function runNight(argv, overrides = {}) {
     if (!state.current) {
       const early = state.lastStart + opts.paceMs - Date.now()
       const late = deadline - Date.now() < deps.lastStartMs
-      const job = early > 0 || late ? null : nextJob({
-        backlog, history: state.jobs, ...currentFindings(),
+      const options = early > 0 || late ? [] : candidates({
+        backlog, history: state.jobs, ...currentFindings(), requests: state.requests,
         scores: state.scores, hashes: hashesOf(integration.dir), bugs: state.bugs
       })
+      const job = options.length ? await choose(options) : null
       if (!job) {
         if (!late && early <= 0) log('scout', 'no_work', { waitingFor: state.pushedSha && !state.sonar?.fresh ? 'a new SonarQube scan' : 'new work' })
         outputs()
@@ -469,7 +509,7 @@ export async function runNight(argv, overrides = {}) {
       state.current = { job, agent: job.agent, title: job.title, step: 'plan', startedAt: Date.now(), since: Date.now(), errors: 0 }
       state.lastStart = Date.now()
       state.counts.planned++
-      log('scout', 'planned', { job: job.id, kind: job.kind, agent: job.agent, title: job.title, attempt: job.attempt })
+      log('scout', 'planned', { job: job.id, kind: job.kind, agent: job.agent, title: job.title, attempt: job.attempt, module: job.module, reason: job.why, askedBy: job.askedBy, chosen: job.chosen, options: job.options })
       persist()
     }
     await work()
