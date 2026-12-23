@@ -35,7 +35,7 @@ const oneLine = (text, max = 300) => clip(String(text ?? '').replace(/\s+/g, ' '
 export function startState(job) {
   return {
     at: FIRST[job.kind] ?? 'make', back: FIRST[job.kind] === 'fix' ? 'fix' : 'make', end: null, reason: '', summary: '', feedback: '', proof: '', tries: { make: 0, fix: 0 },
-    claims: [], bugs: job.kind === 'bugfix' ? job.data?.bugs ?? [] : [], noticed: [], draft: null, weak: null, strengthened: false, hunted: false, rejudged: false, extraKilled: 0, review: null, failures: [], trail: [], shaOk: ''
+    claims: [], bugs: job.kind === 'bugfix' ? job.data?.bugs ?? [] : [], noticed: [], elsewhere: [], draft: null, weak: null, strengthened: false, hunted: false, rejudged: false, extraKilled: 0, review: null, failures: [], trail: [], shaOk: ''
   }
 }
 
@@ -71,12 +71,16 @@ export function route(job, state, seen) {
   }
   // Reviewer has ruled. An answer nobody can read is asked for once more; it is not the maker's fault.
   if (seen.unread && !state.rejudged) return { ...state, rejudged: true }
-  if (seen.real.length) {
-    const reason = seen.real.map(bug => `${bug.title}. Expected ${bug.expected}, got ${bug.actual}.`).join('\n')
-    const next = { ...state, claims: [], bugs: [...state.bugs, ...seen.real.filter(bug => !state.bugs.some(old => old.title === bug.title))], back: 'fix', failures: [...state.failures, clip(reason, 600)] }
+  // A real bug in a module this package does not work on becomes a repair of its own. Otherwise every package that meets
+  // the same bug would fix it again, each in its own way.
+  const mine = seen.real.filter(bug => !seen.scope || seen.scope.includes(bug.module))
+  const elsewhere = [...state.elsewhere, ...seen.real.filter(bug => !mine.includes(bug))]
+  if (mine.length) {
+    const reason = mine.map(bug => `${bug.title}. Expected ${bug.expected}, got ${bug.actual}.`).join('\n')
+    const next = { ...state, claims: [], elsewhere, bugs: [...state.bugs, ...mine.filter(bug => !state.bugs.some(old => old.title === bug.title))], back: 'fix', failures: [...state.failures, clip(reason, 600)] }
     return next.tries.fix >= MAX_TRIES ? stop(next, 'held', reason) : goTo(next, 'fix', reason)
   }
-  const next = { ...state, claims: [] }
+  const next = { ...state, claims: [], elsewhere }
   if (seen.verdict === 'approve') return stop(next, 'accepted')
   return sendBack(next, `The reviewer asked for changes: ${seen.notes || 'no notes given'}`)
 }
@@ -120,6 +124,7 @@ export function buildJudgePrompt({ job, patch, modules, claims, bugs, proof }) {
       : bugs.length ? ['# Bugs that were just fixed', ...bugs.map(bug => '- ' + JSON.stringify(bug)), '', 'Run the original inputs and a few like them. If one is still wrong, list it in "stillWrong".']
         : ['Bug Hunter found nothing.']),
     '', '# Then judge the change itself',
+    `Judge only what this change is about. A bug in another module than ${modules.join(', ') || 'these'} gets its own repair, so it is no reason to refuse this change.`,
     'Ask for changes only for a concrete defect: a criterion that is not met, a test that cannot fail, or behaviour that got worse. Give the exact input or line. Opinions go in the notes, with approve.',
     ...(job.kind === 'contract' ? ['This is a rule that a person will be asked to approve. Ask for changes if it goes beyond shop/SPEC.md, only covers the single reported case, or is hard to understand.'] : []),
     '', 'End with exactly one last line:',
@@ -235,7 +240,7 @@ export async function runPackage({ job, dir, from, modulesDir, workers, log = ()
       const result = await probe('reviewer', buildJudgePrompt({ job, patch, modules, claims: state.claims, bugs: state.bugs, proof: state.proof }))
       const picked = Array.isArray(result?.real) ? state.claims.filter((_, i) => result.real.includes(i + 1)) : []
       const real = [...picked, ...(state.bugs.length ? cleanBugs(result?.stillWrong) : [])]
-      return { real, unread: !result, verdict: result?.verdict === 'approve' ? 'approve' : 'request_changes', risk: ['low', 'medium', 'high'].includes(result?.risk) ? result.risk : 'high', notes: oneLine(result?.notes || (result ? '' : 'The review could not be read'), 500), patchSha: sha(patch) }
+      return { real, scope: modules, unread: !result, verdict: result?.verdict === 'approve' ? 'approve' : 'request_changes', risk: ['low', 'medium', 'high'].includes(result?.risk) ? result.risk : 'high', notes: oneLine(result?.notes || (result ? '' : 'The review could not be read'), 500), patchSha: sha(patch) }
     },
     async fix(state) {
       keepShop(ws, unfixed)
@@ -324,7 +329,7 @@ export async function runPackage({ job, dir, from, modulesDir, workers, log = ()
   const status = accepted ? 'accepted' : clean ? 'clean' : 'held'
   return {
     status, patch: status === 'accepted' ? patch : '', files: status === 'clean' ? [] : files, proof: state.proof, summary: state.summary || state.trail.findLast(t => ['fix', 'hunt'].includes(t.at))?.note || '', review: state.review,
-    rounds: state.tries.make + state.tries.fix, bugs: state.bugs, noticed: state.hunted ? [] : state.noticed, checked: state.checked ?? [], draft: state.draft, failures: state.failures, trail: state.trail, killed: state.extraKilled, unfixedDir: existsSync(unfixed) ? unfixed : null,
+    rounds: state.tries.make + state.tries.fix, bugs: state.bugs, elsewhere: state.elsewhere ?? [], noticed: state.hunted ? [] : state.noticed, checked: state.checked ?? [], draft: state.draft, failures: state.failures, trail: state.trail, killed: state.extraKilled, unfixedDir: existsSync(unfixed) ? unfixed : null,
     reason: status === 'held' ? state.reason || (state.end ? 'The change was altered after its review' : `Not settled after ${MAX_STOPS} stops`) : ''
   }
 }

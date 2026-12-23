@@ -93,3 +93,21 @@ test('all packages on the way survive a restart, and one outage is waited for on
     assert.ok(['J091', 'J092'].every(id => state.jobs.some(job => job.id === id)))
   } finally { w.clean() }
 })
+
+test('a bug found in another module gets one repair, however many packages met it', async () => {
+  const w = world()
+  const bug = { title: 'Tax rounds twice', module: 'shop/tax.mjs', expected: '2', actual: '1' }
+  const seen = []
+  const runPackage = async ({ job }) => {
+    seen.push(job.kind)
+    if (job.kind === 'feature') return { status: 'accepted', patch: 'write ' + job.module, files: [{ path: job.module }], proof: 'p', rounds: 1, elsewhere: [bug, { ...bug, module: 'shop/gone.mjs' }] }
+    if (job.kind === 'bugfix') { await pause(500); return { status: 'accepted', patch: 'write shop/tax.mjs', files: [{ path: 'shop/tax.mjs' }], proof: 'p', rounds: 1, checked: ['shop/tax.mjs'] } }
+    return clean
+  }
+  writeFileSync(join(w.dir, 'shop/backlog.json'), JSON.stringify([1, 2].map(i => ({ id: 'SHOP-' + i, title: 'Item ' + i, module: `shop/item${i}.mjs`, criteria: [] }))))
+  try {
+    const state = await runNight(['n1', '--hours', '0.0007', '--heartbeat-ms', '300', '--no-push', '--lanes', '1'], { ...w.deps, sleep: pause, runPackage })
+    assert.equal(seen.filter(kind => kind === 'bugfix').length, 1)
+    assert.deepEqual(state.bugs.map(item => [item.module, item.status]), [['shop/tax.mjs', 'fixed']])
+  } finally { w.clean() }
+})

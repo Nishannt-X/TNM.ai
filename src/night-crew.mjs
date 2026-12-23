@@ -340,6 +340,25 @@ export async function runNight(argv, overrides = {}) {
     log('bus', 'published', { type: 'bug.noticed', from, to: 'hunter', bug: bug.id, module, title })
   }
 
+  // A confirmed bug in a module that the package was not about. One open bug per module is enough: its repair is checked by
+  // Bug Hunter as a whole. If the module changed since the package took its copy, it has to be seen again first.
+  function repairElsewhere(job, bugs, seenIn) {
+    const now = hashesOf(integration.dir)
+    const then = existsSync(join(seenIn, 'shop')) ? hashesOf(seenIn) : now
+    for (const module of new Set(bugs.map(bug => bug.module))) {
+      if (!now[module]) continue
+      const items = bugs.filter(bug => bug.module === module)
+      if (then[module] !== now[module]) { suspect({ ...items[0], from: 'reviewer' }); continue }
+      if (state.bugs.some(bug => bug.module === module && bug.status === 'found') || state.active.some(item => item.job.id !== job.id && item.job.module === module)) continue
+      const { title, expected, actual, spec } = items[0]
+      const known = state.bugs.find(bug => bug.module === module && bug.status === 'noticed')
+      const bug = { status: 'found', module, title: title + (items.length > 1 ? ` (and ${items.length - 1} more)` : ''), expected, actual, spec, items, foundBy: 'hunter', jobId: job.id, commit: null, unfixedDir: null }
+      if (known) Object.assign(known, bug)
+      else state.bugs.push({ id: 'B' + (state.bugs.length + 1), ...bug })
+      log('bus', 'published', { type: 'bug.proved', from: 'reviewer', to: 'fixer', job: job.id, module, title: bug.title, count: items.length })
+    }
+  }
+
   // What the check room confirmed. Bugs fixed on the way are done; a bug in saved code that could not be fixed stays open.
   function recordBugs(job, result, record) {
     const suspected = state.bugs.find(bug => bug.id === job.data.bugId)
@@ -493,6 +512,7 @@ export async function runNight(argv, overrides = {}) {
     if (record.status === 'accepted' && result.failures?.length) {
       await contracts.learn({ module: job.module, text: `${job.title} (${job.module}). First tries failed: ${result.failures.join(' | ')}. What passed: ${result.summary}` })
     }
+    repairElsewhere(job, result.elsewhere ?? [], join(jobDir, 'from'))
     for (const bug of result.noticed ?? []) suspect({ ...bug, from: job.agent })
     if (record.commit || result.status === 'clean') {
       const now = hashesOf(integration.dir)

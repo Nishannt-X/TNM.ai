@@ -28,6 +28,15 @@ test('the next stop depends on what just happened, and nothing skips the check r
   assert.equal(next(feature, at('judge'), { real: [], verdict: 'request_changes' }), 'make')
 })
 
+test('a real bug in another module becomes its own repair and does not hold up this package', () => {
+  const other = { ...bug, module: 'shop/money.mjs', title: 'Rounds down' }
+  const passed = route(feature, at('judge'), { real: [other], scope: ['shop/wrap.mjs'], verdict: 'approve' })
+  assert.deepEqual([passed.end, passed.elsewhere, passed.bugs], ['accepted', [other], []])
+  const both = route(feature, at('judge'), { real: [bug, other], scope: ['shop/wrap.mjs'], verdict: 'approve' })
+  assert.deepEqual([both.at, both.bugs, both.elsewhere], ['fix', [bug], [other]])
+  assert.doesNotMatch(both.feedback, /Rounds down/)
+})
+
 test('a failure returns to whoever changed the work last, until the tries are used up', () => {
   const failed = { ok: false, stage: 'suite', output: 'FAIL adds up' }
   const again = route(feature, at('check', { back: 'fix' }), failed)
