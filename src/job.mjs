@@ -47,7 +47,7 @@ const COMMON_RULES = [
   'Only shop/*.mjs and test/shop-*.test.mjs may change, at most 700 changed lines in total.',
   'Shop and test code may import only node:test, node:assert, node:assert/strict, node:crypto, node:util and relative files inside shop/.',
   'Never use node:fs, child_process, network modules, fetch, eval, the Function constructor, process.env, process.exit, require or dynamic import.',
-  'Change files only with your edit tools. Shell redirection, heredocs, sed -i, rm, mv and cp are refused and end your session. Use the shell only to read and to run node.',
+  'Change files only with your edit tools. Shell redirection, heredocs, sed -i, rm, mv and cp are refused and end your session. Use the shell only to read and to run node. Keep every shell command simple: one plain command, without pipes into node, $(...), backticks or eval.',
   'No suppression comments (NOSONAR, eslint-disable). Do not use git; the crew commits for you.'
 ]
 
@@ -204,7 +204,7 @@ export function buildReviewPrompt({ job, patch, check }) {
   const hunter = job.kind === 'bughunt'
   const lines = [
     'You are a strict but fair senior reviewer. Your working directory is your own copy of the project with the change applied. You cannot edit files, but you can read everything and run node.',
-    'Do not trust the summary or the tests. Try to break the change: for the claims that matter most, run small experiments with `node --input-type=module -e "..."` on inputs the tests do not cover (limits, zero, repeated items, wrong order, very large values, rounding, inputs that must not be mutated). Five to ten well-chosen inputs are enough.',
+    'Do not trust the summary or the tests. Try to break the change: for the claims that matter most, run small experiments with `node --input-type=module -e "..."` on inputs the tests do not cover (limits, zero, repeated items, wrong order, very large values, rounding, inputs that must not be mutated). Five to ten well-chosen inputs are enough. Keep every shell command simple: one plain command, without pipes into node, $(...), backticks or eval.',
     '',
     `# The job (${job.kind}): ${job.title ?? job.id}`,
     String(job.goal ?? ''),
