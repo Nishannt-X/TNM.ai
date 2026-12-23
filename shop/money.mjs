@@ -55,10 +55,17 @@ export function allocate(cents, weights) {
   return parts
 }
 
+function groupThousands(digits) {
+  const head = digits.length % 3
+  const groups = head > 0 ? [digits.slice(0, head)] : []
+  for (let i = head; i < digits.length; i += 3) groups.push(digits.slice(i, i + 3))
+  return groups.join(',')
+}
+
 export function format(cents) {
   if (!Number.isSafeInteger(cents)) throw new ShopError('BAD_AMOUNT', 'cents must be an integer')
   const abs = Math.abs(cents)
-  const dollars = String(Math.floor(abs / 100)).replace(/\B(?=(\d{3})+(?!\d))/g, ',')
+  const dollars = groupThousands(String(Math.floor(abs / 100)))
   const rest = String(abs % 100).padStart(2, '0')
   return `${cents < 0 ? '-' : ''}$${dollars}.${rest}`
 }
