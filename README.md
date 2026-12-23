@@ -9,7 +9,7 @@
 [![Coverage](https://sonarcloud.io/api/project_badges/measure?project=Nishannt-X_TNM.ai&metric=coverage)](https://sonarcloud.io/component_measures?id=Nishannt-X_TNM.ai&metric=coverage)
 [![MIT license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-**[How it works](#how-it-works)** · **[The team](#the-team)** · **[The console](#the-console)** · **[Run it](#run-it)** · **[Pull the plug](#pull-the-plug)** · **[Honest notes](#honest-notes)** · **[Credits](#credits)**
+**[Results](#final-6-hour-run-results)** · **[How it works](#how-it-works)** · **[The team](#the-team)** · **[The console](#the-console)** · **[Run it](#run-it)** · **[Pull the plug](#pull-the-plug)** · **[Honest notes](#honest-notes)** · **[Credits](#credits)**
 
 <img src="docs/crew-map.png" alt="The live map: packages move between the Plan, Make, Check, Repair, Rules and Save rooms while one waits in line" width="100%">
 
@@ -18,6 +18,26 @@
 </div>
 
 Built for the WeMakeDevs [Night Shift](https://www.wemakedevs.org/hackathons/nightshift) hackathon with **Tirion** (every agent), **Future AGI Omega** (durable workflows and memory) and **SonarQube Cloud** (findings and the quality gate).
+
+## Final 6-hour run results
+
+Completed **23 December 2026** (`12:12:55Z` → `18:14:46Z`, **6.0 hours**, **417 cycles**) on branch `night/night-shift-6h` — **[draft PR #14](https://github.com/Nishannt-X/TNM.ai/pull/14)**, never merged to `main`.
+
+| Metric | Start | End |
+|---|---:|---:|
+| **Changes accepted / held** | — | **31 accepted · 5 held** |
+| **Backlog features built** | 0 | **6** |
+| **Bugs found & fixed** | 0 | **45** |
+| **Tests passing** | 141 | **681** |
+| **Line coverage** | 99.6% | **100.0%** |
+| **Planted bugs caught (mutation score)** | 98% | **99%** |
+| **Open SonarQube findings** | 0 | **0** |
+| **SonarQube Quality Gate** | Passed | **Passed** |
+
+- **Full timestamped log:** [`runs/night-shift-6h/night-shift.log`](runs/night-shift-6h/night-shift.log) (2,053 lines)
+- **Morning report:** [`runs/night-shift-6h/morning-report.md`](runs/night-shift-6h/morning-report.md)
+- **Short digest:** [`runs/night-shift-6h/morning-digest.txt`](runs/night-shift-6h/morning-digest.txt)
+- **Automatic quota recovery:** When Claude Pro hit its 5-hour quota at `19:25 IST`, the router parked `tirion-claude-sonnet` on disk and **auto-resumed at `21:20 IST`** with zero human intervention, finishing the remaining 2 h 24 m cleanly.
 
 ## The chore
 
@@ -158,6 +178,7 @@ The watchdog starts it again within seconds, and Omega continues **every** packa
 ## Honest notes
 
 - An earlier design gave the agents no tools. It ran for six hours and had nothing accepted. That failure is why the agents now have tools, three tries and exact feedback. The old modes are described in [docs/earlier-modes.md](docs/earlier-modes.md).
+- During `night-shift-6h`, `tirion-claude-sonnet` parked on Claude Pro quota (`19:25` → `21:20 IST`) and resumed automatically; 5 jobs were held honestly and listed with reasons in the morning report.
 - Passing tests, a planted-bug score and an AI review are good evidence, not proof that code is correct. That is why a person merges.
 
 ## Credits
