@@ -459,8 +459,12 @@ function replayPage(id){
   if(tape.id===id){if(!main.querySelector('.replayPage'))drawReplay();return}
   stopReplay()
   Object.assign(tape,{id,story:null,pick:'all',index:0,failed:''})
+  // Only a run that the console listed itself is asked for, never whatever stands in the address bar.
+  const run=[...db.crews??[],...db.runs].find(r=>r.id===id)
+  if(!run)tape.failed='This run is not in the local history.'
   drawReplay()
-  fetch('/api/story?run='+encodeURIComponent(id)).then(async r=>{const j=await r.json();if(!r.ok)throw Error(j.error);return j})
+  if(!run)return
+  fetch('/api/story?run='+encodeURIComponent(run.id)).then(async r=>{const j=await r.json();if(!r.ok)throw Error(j.error);return j})
     .then(story=>{if(tape.id===id&&page==='replay'){tape.story=story;playReplay(!matchMedia('(prefers-reduced-motion:reduce)').matches);drawReplay()}})
     .catch(()=>{if(tape.id===id&&page==='replay'){tape.failed='The log of this run could not be read.';drawReplay()}})
 }

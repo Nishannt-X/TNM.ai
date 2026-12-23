@@ -177,11 +177,12 @@ export async function runNight(argv, overrides = {}) {
   async function enter(item, agent) {
     const line = stations.get(agent) ?? stations.set(agent, []).get(agent)
     const leave = () => { line.shift(); line[0]?.() }
-    if (!line.length) { line.push(null); return leave }
-    item.waiting = agent
-    log(agent, 'queued', { job: item.job.id, title: item.title, ahead: line.length })
-    await new Promise(resolve => { line.push(() => resolve(null)); outputs() })
-    item.waiting = null
+    if (line.length) {
+      item.waiting = agent
+      log(agent, 'queued', { job: item.job.id, title: item.title, ahead: line.length })
+      await new Promise(resolve => { line.push(() => resolve(null)); outputs() })
+      item.waiting = null
+    } else line.push(null)
     return leave
   }
 
@@ -558,7 +559,7 @@ export async function runNight(argv, overrides = {}) {
 
   // Every package walks on its own. The loop below wakes up when a maker is free or a package is done, and to look around.
   const walking = new Set()
-  let fatal = null
+  const trouble = { error: null }
   let stirred = false
   let wake = () => {}
   function stir() {
@@ -566,8 +567,8 @@ export async function runNight(argv, overrides = {}) {
     wake()
   }
   function drive(item) {
-    const walk = async () => { while (!await work(item) && Date.now() < deadline && !fatal); }
-    const going = walk().catch(error => { fatal ??= error }).finally(() => { walking.delete(going); stir() })
+    const walk = async () => { while (!await work(item) && Date.now() < deadline && !trouble.error); }
+    const going = walk().catch(error => { trouble.error ??= error }).finally(() => { walking.delete(going); stir() })
     walking.add(going)
   }
   // Whatever happened while the loop was busy counts too, so nothing waits for the next look.
@@ -581,7 +582,7 @@ export async function runNight(argv, overrides = {}) {
 
   // Gives out as much work as there is room for right now.
   async function handOut() {
-    while (Date.now() < deadline - deps.lastStartMs && !fatal) {
+    while (Date.now() < deadline - deps.lastStartMs && !trouble.error) {
       const known = candidates({
         backlog, history: [...state.jobs, ...state.active.filter(item => !state.jobs.some(job => job.id === item.job.id)).map(item => ({ ...item.job, status: 'active' }))],
         ...currentFindings(), checked: state.checked, scores: state.scores, hashes: hashesOf(integration.dir), bugs: state.bugs
@@ -608,7 +609,7 @@ export async function runNight(argv, overrides = {}) {
   await enforceContracts()
   await push()
   for (const item of state.active) drive(item)
-  while (Date.now() < deadline && !fatal) {
+  while (Date.now() < deadline && !trouble.error) {
     state.cycle++
     log('shift', 'cycle', { index: state.cycle, active: state.active.length, remainingMin: Math.round((deadline - Date.now()) / 60000) })
     await alone(async () => {
@@ -622,9 +623,9 @@ export async function runNight(argv, overrides = {}) {
     await rest(Math.max(20, Math.min(early > 0 ? early : 60000, 60000, deadline - Date.now())))
   }
   await Promise.all(walking)
-  if (fatal) {
+  if (trouble.error) {
     clearInterval(heartbeat)
-    throw fatal
+    throw trouble.error
   }
   await poll(true)
   clearInterval(heartbeat)
