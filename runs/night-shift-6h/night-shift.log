@@ -2041,3 +2041,13 @@
 2026-12-23T18:12:33.495Z shift heartbeat {"jobs":["J054","J055"],"waiting":0,"remainingMin":2}
 2026-12-23T18:13:16.318Z shift cycle {"index":416,"active":2,"remainingMin":1}
 2026-12-23T18:13:33.495Z shift heartbeat {"jobs":["J054","J055"],"waiting":0,"remainingMin":1}
+2026-12-23T18:14:16.362Z shift cycle {"index":417,"active":2,"remainingMin":0}
+2026-12-23T18:14:33.495Z shift heartbeat {"jobs":["J054","J055"],"waiting":0,"remainingMin":0}
+2026-12-23T18:14:43.402Z omega resume {"job":"J054"}
+2026-12-23T18:14:43.410Z omega resume {"job":"J055"}
+2026-12-23T18:14:43.414Z hunter hunt {"job":"J054","title":"Delivery estimates"}
+2026-12-23T18:14:43.422Z builder make {"job":"J055","title":"Product bundles","round":1}
+2026-12-23T18:14:43.432Z builder error {"job":"J055","message":"Tirion unavailable on every route (tirion-claude-sonnet:parked)","kind":"quota"}
+2026-12-23T18:14:43.432Z shift waiting {"kind":"quota","until":"2026-12-23T18:14:44.432Z"}
+2026-12-23T18:14:43.739Z builder error {"job":"J054","message":"Tirion unavailable on every route (tirion-claude-sonnet:parked)","kind":"quota"}
+2026-12-23T18:14:46.817Z shift ended {"cycles":417,"accepted":31,"held":5}

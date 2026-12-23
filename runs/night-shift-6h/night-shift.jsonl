@@ -2041,3 +2041,13 @@
 {"at":"2026-12-23T18:12:33.495Z","role":"shift","event":"heartbeat","data":{"jobs":["J054","J055"],"waiting":0,"remainingMin":2}}
 {"at":"2026-12-23T18:13:16.318Z","role":"shift","event":"cycle","data":{"index":416,"active":2,"remainingMin":1}}
 {"at":"2026-12-23T18:13:33.495Z","role":"shift","event":"heartbeat","data":{"jobs":["J054","J055"],"waiting":0,"remainingMin":1}}
+{"at":"2026-12-23T18:14:16.362Z","role":"shift","event":"cycle","data":{"index":417,"active":2,"remainingMin":0}}
+{"at":"2026-12-23T18:14:33.495Z","role":"shift","event":"heartbeat","data":{"jobs":["J054","J055"],"waiting":0,"remainingMin":0}}
+{"at":"2026-12-23T18:14:43.402Z","role":"omega","event":"resume","data":{"job":"J054"}}
+{"at":"2026-12-23T18:14:43.410Z","role":"omega","event":"resume","data":{"job":"J055"}}
+{"at":"2026-12-23T18:14:43.414Z","role":"hunter","event":"hunt","data":{"job":"J054","title":"Delivery estimates"}}
+{"at":"2026-12-23T18:14:43.422Z","role":"builder","event":"make","data":{"job":"J055","title":"Product bundles","round":1}}
+{"at":"2026-12-23T18:14:43.432Z","role":"builder","event":"error","data":{"job":"J055","message":"Tirion unavailable on every route (tirion-claude-sonnet:parked)","kind":"quota"}}
+{"at":"2026-12-23T18:14:43.432Z","role":"shift","event":"waiting","data":{"kind":"quota","until":"2026-12-23T18:14:44.432Z"}}
+{"at":"2026-12-23T18:14:43.739Z","role":"builder","event":"error","data":{"job":"J054","message":"Tirion unavailable on every route (tirion-claude-sonnet:parked)","kind":"quota"}}
+{"at":"2026-12-23T18:14:46.817Z","role":"shift","event":"ended","data":{"cycles":417,"accepted":31,"held":5}}

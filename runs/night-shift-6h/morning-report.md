@@ -120,7 +120,7 @@
 - Draft a rule against: applyCoupons throws a raw TypeError instead of a ShopError for null or missing arguments, try 1: Checks failed at "scope": A contract is exactly one new file named test/shop-contract-<topic>.test.mjs
 - Draft a rule against: applyCoupons throws a raw TypeError for a sparse coupons array (and 5 more), try 1: The reviewer asked for changes: Probed with node: percent/fixed value 'abc' with a non-matching sku, a duplicate code, an expired window, a minSubtotal miss or a used-up count all return a normal result instead of a ShopError. Value 101 with a non-matching sku
 - Draft a rule against: applyCoupons throws a raw TypeError for a sparse coupons array (and 5 more), try 2: Checks failed at "scope": A contract is exactly one new file named test/shop-contract-<topic>.test.mjs
-- Tirion was unavailable 3 times (175 minutes of waiting).
+- Tirion was unavailable 4 times (175 minutes of waiting).
 
 ## The crew
 
