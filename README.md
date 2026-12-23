@@ -43,24 +43,9 @@ The next practice run started from the old code again. The approved rule caught 
 
 ## How it works
 
-```mermaid
-flowchart LR
-  S([Scout]) --> M
-  subgraph M[Make]
-    B[Builder] <--> H[Mutation Hunter] <--> F[Sonar Fixer]
-  end
-  M --> C
-  subgraph C[Check]
-    T[Sentinel] --> G[Bug Hunter] --> R[Reviewer]
-  end
-  C -- not good enough --> M
-  C -- real bug --> X[Fixer]
-  X -- fixed, check again --> C
-  X -- new rule --> K[Contract Keeper] --> Y((You))
-  C -- approved --> N[(Night branch<br/>one draft PR)]
-  Y -- approved rules --> S
-  N -- code changed --> S
-```
+> **Plan** → **Make** → **Check** → **Save** → back to Plan, because the code has changed
+>
+> A real bug: **Check** → **Repair** → **Check** again → a new **Rule** for you to approve
 
 - **Many packages, one line per agent.** Several jobs move at the same time. An agent handles one at a time, and the next package waits in front of it while everyone else keeps going.
 - **The route is not scripted.** What each agent finds decides where a package goes next, so two jobs rarely take the same way.
