@@ -7,9 +7,16 @@ export function taxFor(lines, rate) {
     throw new ShopError('BAD_RATE', 'rate must be a fraction from 0 to 1')
   }
   let taxable = 0n
+  if (!Array.isArray(lines)) throw new ShopError('BAD_LINES', 'lines must be an array')
   for (const line of lines) {
+    if (line === null || typeof line !== 'object') {
+      throw new ShopError('BAD_LINE', 'each line must be an object')
+    }
     if (!Number.isSafeInteger(line.amount) || line.amount < 0) {
       throw new ShopError('BAD_AMOUNT', 'amount must be a non-negative integer')
+    }
+    if (typeof line.taxable !== 'boolean') {
+      throw new ShopError('BAD_TAXABLE', 'taxable must be true or false')
     }
     if (line.taxable) taxable += BigInt(line.amount)
   }
