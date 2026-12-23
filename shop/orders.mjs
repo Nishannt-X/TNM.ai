@@ -13,8 +13,29 @@ const TRANSITIONS = {
 const sum = (values) => values.reduce((total, value) => total + value, 0)
 
 // `shipping` is { weightGrams, express, member }; taxRate is a fraction.
-export function checkout({ id, cart, catalog, inventory, coupons = [], now, uses = {}, taxRate = 0, shipping }) {
-  if (!cart || cart.lines.length === 0) throw new ShopError('EMPTY_CART', 'cart is empty')
+const isObject = (value) => typeof value === 'object' && value !== null
+
+function checkArguments(args) {
+  if (!isObject(args)) throw new ShopError('BAD_ARGS', 'checkout needs an argument object')
+  const { cart, catalog, inventory, coupons = [], now, uses = {} } = args
+  if (!cart) throw new ShopError('EMPTY_CART', 'cart is empty')
+  if (!isObject(cart) || !Array.isArray(cart.lines)) throw new ShopError('BAD_CART', 'cart must have an array of lines')
+  if (cart.lines.length === 0) throw new ShopError('EMPTY_CART', 'cart is empty')
+  if (!Array.from(cart.lines).every(isObject)) throw new ShopError('BAD_CART', 'every cart line must be an object')
+  if (!isObject(catalog) || typeof catalog.get !== 'function') throw new ShopError('BAD_CATALOG', 'catalog is required')
+  if (!isObject(inventory) || typeof inventory.reserve !== 'function' || typeof inventory.release !== 'function') {
+    throw new ShopError('BAD_INVENTORY', 'inventory is required')
+  }
+  if (!Array.isArray(coupons) || !Array.from(coupons).every(isObject)) {
+    throw new ShopError('BAD_COUPONS', 'coupons must be an array of coupon objects')
+  }
+  if (!isObject(uses)) throw new ShopError('BAD_USES', 'uses must be an object')
+  if (typeof now !== 'number' || !Number.isFinite(now)) throw new ShopError('BAD_TIME', 'now must be epoch milliseconds')
+}
+
+export function checkout(args) {
+  checkArguments(args)
+  const { id, cart, catalog, inventory, coupons = [], now, uses = {}, taxRate = 0, shipping } = args
   const base = cart.lines.map(({ sku, qty }) => {
     const product = catalog.get(sku)
     return { sku, qty, price: product.price, taxable: Boolean(product.taxable), amount: product.price * qty }

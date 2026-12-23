@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { addItem, createCart } from '../shop/cart.mjs'
 import { createCatalog } from '../shop/catalog.mjs'
 import { createInventory } from '../shop/inventory.mjs'
+import { ShopError } from '../shop/errors.mjs'
 import { checkout, transition } from '../shop/orders.mjs'
 
 const catalog = createCatalog([
@@ -108,6 +109,52 @@ test('checkout of a missing cart or an empty cart is EMPTY_CART and reserves not
   assert.throws(() => checkout({ ...base, cart: null }), { code: 'EMPTY_CART' })
   assert.throws(() => checkout({ ...base, cart: { lines: [] } }), { code: 'EMPTY_CART' })
   assert.equal(inventory.available('A', 0), 10)
+})
+
+test('checkout throws a ShopError with a code for invalid arguments', () => {
+  const inventory = stock()
+  const good = { id: 'o', cart: cartOf([['A', 1]]), catalog, inventory, now: 0, shipping: { weightGrams: 1000 } }
+  const isShopError = (error) => error instanceof ShopError && typeof error.code === 'string' && error.code !== ''
+  assert.throws(() => checkout(null), isShopError)
+  assert.throws(() => checkout(), isShopError)
+  for (const cart of [{}, { lines: 'abc' }, { lines: [null] }]) {
+    assert.throws(() => checkout({ ...good, cart }), isShopError)
+  }
+  for (const key of ['catalog', 'inventory', 'coupons', 'uses']) {
+    assert.throws(() => checkout({ ...good, [key]: null }), isShopError, key)
+  }
+  assert.equal(inventory.available('A', 0), 10)
+})
+
+test('checkout throws BAD_CART for sparse cart lines and reserves nothing', () => {
+  const inventory = stock()
+  const base = { id: 'o', catalog, inventory, now: 0, shipping: { weightGrams: 1000 } }
+  assert.throws(() => checkout({ ...base, cart: { lines: [,] } }), { code: 'BAD_CART' })
+  assert.throws(() => checkout({ ...base, cart: { lines: [{ sku: 'A', qty: 1 }, ,] } }), {
+    code: 'BAD_CART'
+  })
+  assert.equal(inventory.available('A', 0), 10)
+})
+
+test('checkout throws a ShopError for a null or non-object coupon entry and reserves nothing', () => {
+  const inventory = stock()
+  const good = { id: 'o', cart: cartOf([['A', 1]]), catalog, inventory, now: 0, shipping: { weightGrams: 1000 } }
+  const isShopError = (error) => error instanceof ShopError && typeof error.code === 'string' && error.code !== ''
+  for (const coupons of [[null], [undefined], ['SAVE'], [,]]) {
+    assert.throws(() => checkout({ ...good, coupons }), isShopError)
+  }
+  assert.equal(inventory.available('A', 0), 10)
+})
+
+test('checkout rejects a missing or invalid now and reserves nothing', () => {
+  const inventory = createInventory({ A: 10 })
+  const base = { id: 'o', cart: { lines: [{ sku: 'A', qty: 4 }] }, catalog, inventory, shipping: { weightGrams: 1000 } }
+  for (const now of [undefined, null, NaN, Infinity, '0']) {
+    assert.throws(() => checkout({ ...base, now }), { code: 'BAD_TIME' })
+  }
+  assert.equal(inventory.available('A', 0), 10)
+  assert.equal(checkout({ ...base, now: 0 }).createdAt, 0)
+  assert.equal(inventory.available('A', 0), 6)
 })
 
 test('checkout releases only its own reservation when something fails after reserving', () => {
