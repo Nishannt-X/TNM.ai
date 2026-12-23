@@ -334,10 +334,12 @@ export async function runNight(argv, overrides = {}) {
     step('commit')
     const before = await integration.head()
     const bug = job.kind === 'bugfix' ? state.bugs.find(b => b.id === job.data.bugId) : null
+    const marker = `Job: ${opts.name}/${job.id} `
+    const earlier = await integration.find(marker)
     try {
-      if (bug?.patch) await integration.apply(bug.patch)
-      await integration.apply(result.patch)
-      const commit = await integration.commit(`${job.kind}(shop): ${job.title}\n\n${result.summary ?? ''}\n\nProof: ${result.proof}\nJob: ${opts.name}/${job.id} (${job.agent}, reviewed by reviewer)\n\nBuilt-by: Tirion with Claude Sonnet 5.5`)
+      if (bug?.patch && !earlier) await integration.apply(bug.patch)
+      if (!earlier) await integration.apply(result.patch)
+      const commit = earlier ?? await integration.commit(`${job.kind}(shop): ${job.title}\n\n${result.summary ?? ''}\n\nProof: ${result.proof}\n${marker}(${job.agent}, reviewed by reviewer)\n\nBuilt-by: Tirion with Claude Sonnet 5.5`)
       state.counts.checks++
       const suite = await deps.runShopSuite(integration.dir)
       if (!suite.ok) throw new Error('The night branch failed its tests after the commit: ' + suite.failures.join('; '))
@@ -379,6 +381,15 @@ export async function runNight(argv, overrides = {}) {
   // Runs or resumes state.current. Returns false when Tirion is unavailable and the job must be tried again later.
   async function work() {
     const { job, startedAt } = state.current
+    // Killed after the result was saved but before the job was closed: only the follow-up is left to do.
+    const saved = state.jobs.find(done => done.id === job.id)
+    if (saved) {
+      if (saved.commit) await measure()
+      await push()
+      state.current = null
+      outputs()
+      return true
+    }
     const jobDir = file(join('jobs', job.id))
     mkdirSync(jobDir, { recursive: true })
     const patch = job.kind === 'bugfix' ? state.bugs.find(bug => bug.id === job.data.bugId)?.patch : null

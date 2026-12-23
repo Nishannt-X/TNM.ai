@@ -74,6 +74,10 @@ export async function openIntegration({ repoDir, dir, branch, baseRef = 'HEAD' }
       await git([...(await identityArgs(dir)), '-c', 'commit.gpgsign=false', 'commit', '--no-verify', '-q', '-m', message], { cwd: dir })
       return head()
     },
+    /** The recent commit whose message contains `text`, or null. Lets a restarted supervisor see its own work. */
+    async find(text) {
+      return (await git(['log', '--max-count=1', '--fixed-strings', `--grep=${text}`, '--format=%H'], { cwd: dir })).trim() || null
+    },
     async apply(patch) {
       if (!String(patch ?? '').trim()) return
       // Without --index: git would refuse a good patch when only the cached timestamps are stale. commit() stages everything.
