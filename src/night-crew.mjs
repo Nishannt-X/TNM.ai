@@ -25,6 +25,7 @@ const repoDir = resolve(import.meta.dirname, '..')
 const LAST_START_MS = 10 * 60000
 const POLL_MS = 90000
 const MAX_ERRORS = 3
+const FOLLOW_UPS = 2
 const WAITING = new Set(['quota', 'rate_limit'])
 const TEST_FILE = /^shop-[\w-]+\.test\.mjs$/
 
@@ -565,13 +566,14 @@ export async function runNight(argv, overrides = {}) {
         backlog, history: [...state.jobs, ...state.active.filter(item => !state.jobs.some(job => job.id === item.job.id)).map(item => ({ ...item.job, status: 'active' }))],
         ...currentFindings(), checked: state.checked, scores: state.scores, hashes: hashesOf(integration.dir), bugs: state.bugs
       })
-      // One place more than the lanes, so a repair or a new rule never has to wait for the makers.
+      // Repairs and new rules have places of their own, so they never keep the makers waiting, nor the other way round.
+      const made = state.active.filter(item => MAKERS[item.job.kind]).length
       const next = followUp(known)
-      if (next && state.active.length <= opts.lanes) {
+      if (next && state.active.length - made < FOLLOW_UPS) {
         await start({ ...next, why: next.signal, chosen: false, options: known.length }, Date.now())
         continue
       }
-      if (state.active.length >= opts.lanes || state.lastStart + opts.paceMs > Date.now()) return
+      if (made >= opts.lanes || state.lastStart + opts.paceMs > Date.now()) return
       const options = forMakers(known, { busy: state.active.map(atMaker).filter(Boolean), onTheWay: state.active.map(item => item.agent) })
       if (!options.length) {
         if (!state.active.length) log('scout', 'no_work', { waitingFor: state.pushedSha && !state.sonar?.fresh ? 'a new SonarQube scan' : 'new work' })

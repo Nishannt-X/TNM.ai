@@ -10,6 +10,7 @@ const COMMON_RULES = [
   'Read the relevant code and the existing tests first (shop/, test/shop-*.test.mjs) before you change anything.',
   'Run `node --test test/shop-*.test.mjs` and keep fixing until it passes. Run it again after your last edit.',
   'Never weaken, skip, delete or rewrite existing tests so they pass. No `.skip`, no `.only`, no looser assertions.',
+  'Files named test/shop-contract-*.test.mjs that already exist are rules a person approved. Never edit them; put your own tests in another file.',
   'Only shop/*.mjs and test/shop-*.test.mjs may change, at most 700 changed lines in total.',
   'Shop and test code may import only node:test, node:assert, node:assert/strict, node:crypto, node:util and relative files inside shop/.',
   'Never use node:fs, child_process, network modules, fetch, eval, the Function constructor, process.env, process.exit, require or dynamic import.',

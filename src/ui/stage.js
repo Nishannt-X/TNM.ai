@@ -32,7 +32,7 @@ const ROOM = {
 const TO_MAKE = [[165, 533], [325, 452]]
 // Every change enters the check room at Sentinel, fresh from a maker or back from the Fixer.
 const TO_CHECK = [[274, 309], [622, 135]]
-const BACK_TO_MAKE = [[606, 213], [354, 339]]
+const BACK_TO_MAKE = [[606, 213], [400, 316]]
 const TO_REPAIR = [[866, 300], [866, 500]]
 const TO_RULES = [[885, 567], [990, 620]]
 const FROM_REPAIR = [[748, 512], [748, 206]]

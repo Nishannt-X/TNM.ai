@@ -39,7 +39,7 @@ test('makers work side by side, an agent takes one package at a time, and a wait
     const state = await runNight(['n1', '--hours', '0.0006', '--heartbeat-ms', '300', '--no-push'], { ...w.deps, sleep: pause, runPackage })
     assert.deepEqual([...seen.slice(0, 2)].sort(), ['builder', 'mutation'])
     assert.equal(seen.filter(agent => agent === 'builder').length, 3)
-    assert.ok(most >= 2 && most <= 4, 'at once: ' + most)
+    assert.ok(most >= 2 && most <= 5, 'at once: ' + most)
     assert.equal(new Set(state.jobs.map(job => job.id)).size, state.jobs.length)
     assert.deepEqual(state.active, [])
     const queued = linesOf(w).filter(line => line.event === 'queued')
@@ -81,11 +81,11 @@ test('all packages on the way survive a restart, and one outage is waited for on
   const file = join(w.root, 'runs/n1/shift.json')
   const item = (id, agent) => ({ job: { id, key: id, kind: 'tests', agent, title: id, module: null, data: {}, attempt: 1 }, agent, title: id, startedAt: 1, step: 'make', waiting: 'reviewer', trail: [] })
   try {
-    await runNight(['n1', '--hours', '0.0002', '--heartbeat-ms', '300', '--no-push'], { ...w.deps, runPackage: async () => clean })
+    await runNight(['n1', '--hours', '0.0007', '--heartbeat-ms', '300', '--no-push'], { ...w.deps, runPackage: async () => clean })
     const saved = JSON.parse(readFileSync(file, 'utf8'))
     writeFileSync(file, JSON.stringify({ ...saved, ended: null, started: Date.now(), active: [item('J091', 'builder'), item('J092', 'mutation')] }))
     const seen = []
-    const state = await runNight(['n1', '--hours', '0.0002', '--heartbeat-ms', '300', '--no-push'], {
+    const state = await runNight(['n1', '--hours', '0.0007', '--heartbeat-ms', '300', '--no-push'], {
       ...w.deps, sleep: ms => pause(Math.min(ms, 400)), runPackage: async ({ job }) => { seen.push(job.id); if (seen.length <= 2) { await pause(200); throw Object.assign(new Error('limit'), { kind: 'quota' }) } return clean }
     })
     assert.deepEqual(seen.slice(0, 4), ['J091', 'J092', 'J091', 'J092'])

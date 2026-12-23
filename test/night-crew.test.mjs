@@ -89,7 +89,8 @@ test('a confirmed bug in saved code that could not be fixed on the way becomes a
   }
   try {
     const state = await runNight(FLAGS, { ...w.deps, runPackage })
-    assert.deepEqual(seen.slice(0, 3), ['feature', 'bugfix', 'contract'])
+    assert.deepEqual(seen.slice(0, 2), ['feature', 'bugfix'])
+    assert.ok(seen.includes('contract'))
     assert.deepEqual([state.bugs.length, state.bugs[0].items.length, state.bugs[0].status], [1, 1, 'fixed'])
   } finally { w.clean() }
 })
