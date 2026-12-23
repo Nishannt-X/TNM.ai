@@ -65,7 +65,8 @@ export function checkout({ id, cart, catalog, inventory, coupons = [], now, uses
 }
 
 export function transition(order, event, now) {
-  const to = TRANSITIONS[order.status]?.[event]
+  const allowed = Object.hasOwn(TRANSITIONS, order.status) ? TRANSITIONS[order.status] : undefined
+  const to = allowed !== undefined && Object.hasOwn(allowed, event) ? allowed[event] : undefined
   if (!to) {
     throw new ShopError('BAD_TRANSITION', `cannot ${event} an order that is ${order.status}`)
   }
