@@ -20,7 +20,8 @@ test('every agent stands on its own tile and can be opened with the keyboard', (
   assert.match(scene.textContent, /Contract Keeper/)
   assert.equal(having(scene, 'change').length, 5)
   assert.deepEqual(having(scene, 'island').map(g => g.attributes['data-island']), ['plan', 'make', 'check', 'save'])
-  assert.equal(having(scene, 'arrow').length, 7)
+  assert.equal(having(scene, 'arrow').length, 12)
+  assert.match(scene.textContent, /asks for help[\s\S]*|Scout looks at everything again/)
   assert.ok(having(scene, 'arrow').every(g => g.querySelectorAll('path').length >= 2))
   assert.match(scene.textContent, /sent back/)
   assert.equal(having(scene, 'parcel').length, 1)
@@ -61,6 +62,7 @@ test('every stretch of the journey lights its arrows and follows the bridges', (
     assert.ok(path.startsWith('M' + PLACES[from].join(' ')) && path.endsWith(PLACES[to].join(' ')) && !path.includes('NaN'), path)
   }
   assert.deepEqual(litArrows(null), [])
+  assert.deepEqual(litArrows(['reviewer', 'hunter']), ['ask-hunter'])
 })
 
 test('a tile tells no work yet from looked and found nothing', () => {

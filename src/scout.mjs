@@ -8,13 +8,14 @@ const oneLine = (text, max = 240) => String(text ?? '').replace(/\s+/g, ' ').tri
 
 export function buildScoutPrompt({ options, history, now, remainingMin }) {
   const line = (job, i) => `${i + 1}. [${job.agent}] ${job.title}${job.attempt > 1 ? ` (try ${job.attempt}, last time: ${oneLine(job.data.previousFailure, 160)})` : ''}. Signal: ${oneLine(job.signal)}`
-  const past = job => `- ${job.title} [${job.agent}]: ${job.status}${job.rounds > 1 ? ` after ${job.rounds} rounds` : ''}. ${oneLine(job.status === 'held' || job.status === 'blocked' ? job.reason : job.summary, 200)}`
+  const past = job => `- ${job.title} [${job.agent}]: ${job.status}${job.rounds > 1 ? ` after ${job.rounds} rounds` : ''}. ${oneLine(job.status === 'held' ? job.reason : job.summary, 200)}`
   return [
     'You are Scout, who leads a night crew of coding agents working on a small shop backend. Choose the ONE job that helps the shop most right now.',
-    'Agents: builder (features), hunter (proves bugs), fixer (repairs proven bugs), keeper (rules against repeat bugs), sonar (SonarQube findings), mutation (tests that catch planted bugs).',
+    'You usually send work to builder (features), sonar (SonarQube findings) or mutation (tests that catch planted bugs). They help each other, and everything they make is then tested and attacked in the check room.',
+    'hunter inspects saved code that nobody has attacked yet. fixer repairs confirmed bugs in saved code.',
     '',
     'Think like a good lead engineer:',
-    '- Broken saved code costs the most, above all when another job waits for it.',
+    '- Broken saved code costs the most, so a confirmed bug in it nearly always comes first.',
     '- Follow the evidence of the last jobs. When a module just failed or was sent back, look at what it depends on. When something new was saved, code that touches it may need checking.',
     '- Coupons, tax, payments, refunds and stock handle money and goods, so mistakes there matter more.',
     '- Do not keep one kind of work going while others are ignored. By the end the shop needs features, checked code and strong tests.',

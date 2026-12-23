@@ -182,7 +182,7 @@ export function agentBoard(crew) {
     const working = !crew.ended && (given ? given.status === 'working' : busyNow(crew, base.id))
     const waiting = !working && !crew.ended && given?.status === 'waiting'
     const accepted = given ? n0(given.accepted) : done
-    const held = given ? n0(given.held) : mine.length - done
+    const held = given ? n0(given.held) : mine.filter(job => job.status === 'held').length
     return {
       id: base.id, name: base.name, tone: base.tone, does: words(given?.does) || base.does,
       working, statusLabel: working ? 'Working now' : waiting ? 'Waiting' : 'Idle',
@@ -221,7 +221,7 @@ export function tookText(job) {
   return known(job.startedAt) && known(job.endedAt) && ms >= 0 ? duration(ms) : DASH
 }
 
-const STATUS_TEXT = Object.assign(Object.create(null), { accepted: ['Accepted', 'green'], clean: ['Clean', 'green'], held: ['Held', 'red'] })
+const STATUS_TEXT = Object.assign(Object.create(null), { accepted: ['Accepted', 'green'], clean: ['Clean', 'green'], held: ['Held', 'red'], blocked: ['Paused', 'amber'] })
 // Which jobs say something about an agent: its own work, everything Scout planned, what Reviewer judged, what Sentinel verified.
 const SHOWN = Object.assign(Object.create(null), { scout: ['accepted', 'clean', 'held'], reviewer: ['accepted', 'held'], sentinel: ['accepted'] })
 
@@ -306,7 +306,7 @@ function lineFor(e, d, jobs) {
   }
   if (role === 'scout') {
     return {
-      planned: ['', 'Scout planned: ' + (titleOf(d) || 'the next job'), byId[d.agent ?? d.job?.agent] ? 'For ' + agentInfo(d.agent ?? d.job.agent).name : words(d.kind)],
+      planned: ['', (d.chosen ? 'Scout chose: ' : 'Scout planned: ') + (titleOf(d) || 'the next job'), words(d.reason) || (byId[d.agent ?? d.job?.agent] ? 'For ' + agentInfo(d.agent ?? d.job.agent).name : words(d.kind))],
       sonar_scan: ['', 'Scout checked SonarQube' + (known(d.open ?? d.issues ?? d.findings) ? ': ' + plural(d.open ?? d.issues ?? d.findings, 'open finding') : ''), d.gate ? 'Gate: ' + gateName(d.gate) : ''],
       no_work: ['', 'Scout found no work that is due', said(d.reason)]
     }[event] ?? null
@@ -335,6 +335,7 @@ function keeperLine(event, d) {
 function releaseLine(e, d) {
   const title = titleOf(d) || 'a job'
   return {
+    blocked: ['amber', 'Paused: ' + title, words(d.reason)],
     accepted: ['green', 'Accepted: ' + title, words(d.proof) || words(d.summary)],
     held: ['red', 'Sent back: ' + title, words(d.reason) || said(d.stage)],
     clean: ['green', 'Nothing wrong found in ' + title, words(d.summary) || words(d.reason)]
@@ -345,7 +346,9 @@ function busLine(d) {
   const bug = isObject(d.bug) ? d.bug : { title: d.bug ?? d.title, expected: d.expected, actual: d.actual, module: d.module }
   const name = words(bug.title) || 'a bug'
   if (d.type === 'contract.proposed') return ['amber', 'Rule proposed, waiting for you: ' + (words(d.title) || 'a new rule'), words(d.summary)]
-  if (d.type === 'bug.noticed') return ['amber', 'Bug noticed: ' + name, words(bug.module)]
+  const who = byId[d.from] ? agentInfo(d.from).name : 'An agent'
+  if (d.type === 'bug.noticed') return ['amber', `${who} called in Bug Hunter`, name + (words(d.module) ? ` (${words(d.module)})` : '')]
+  if (d.type === 'tests.asked') return ['amber', `${who} called in Mutation Hunter`, name]
   if (d.type === 'bug.proved') {
     return ['red', 'Bug proved by a failing test: ' + name, words(bug.expected) || words(bug.actual) ? `Expected ${words(bug.expected) || 'something else'}, got ${words(bug.actual) || 'something else'}` : words(bug.module)]
   }
@@ -595,9 +598,17 @@ export const CONTRACT_NOTE = 'Approve once, and every later change must pass its
 // ---------- Trails: which agents handled each job, and how it ended ----------
 
 const TRAIL_LIMIT = 8
+// The agent whose work led to this job, when there is one.
+const LED_BY = { bugfix: 'hunter', contract: 'fixer' }
+function startedBy(job) {
+  const id = byId[job.askedBy] ? job.askedBy : LED_BY[job.kind]
+  return byId[id] ? id : null
+}
+
 const WHY = { bugfix: 'Started by a bug that Bug Hunter proved', contract: 'Started by a bug that Fixer repaired' }
 
 function endOf(job) {
+  if (job.status === 'blocked') return { text: 'Paused for a bug elsewhere', tone: 'amber', saved: false }
   if (job.status === 'held') return { text: 'Not accepted', tone: 'red', saved: false }
   if (job.status === 'clean') return { text: 'No bug found', tone: '', saved: false }
   if (job.kind === 'bughunt') return { text: 'Bug proved, goes to Fixer', tone: 'amber', saved: false }
@@ -610,7 +621,7 @@ export function trails(crew, limit = TRAIL_LIMIT) {
   const rows = newestFirst(crew.jobs ?? []).filter(job => byId[job.agent] && STATUS_TEXT[job.status]).slice(0, limit).map(job => {
     const end = endOf(job)
     const ids = ['scout', job.agent, 'sentinel', ...(job.review ? ['reviewer'] : []), ...(end.saved ? ['branch'] : [])]
-    return { id: job.id, title: words(job.title) || job.id, why: WHY[job.kind] ?? '', rounds: n0(job.rounds), current: false, end: end.text, tone: end.tone, steps: ids.map(id => ({ id, state: 'done' })) }
+    return { id: job.id, title: words(job.title) || job.id, why: words(job.why) || WHY[job.kind] || '', from: startedBy(job), rounds: n0(job.rounds), current: false, end: end.text, tone: end.tone, steps: ids.map(id => ({ id, state: 'done' })) }
   })
   const planned = (crew.timeline ?? []).findLast(event => event.role === 'scout' && event.event === 'planned')?.data
   if (!crew.current || crew.ended || !byId[planned?.agent]) return rows
@@ -619,7 +630,7 @@ export function trails(crew, limit = TRAIL_LIMIT) {
   const order = ['scout', planned.agent, 'sentinel', 'reviewer']
   const at = { work: 1, check: 2, review: 3 }[step?.phase] ?? 1
   return [{
-    id: crew.current.jobId, title: words(crew.current.title), why: WHY[planned.kind] ?? '', rounds: step?.round ?? 1, current: true, end: 'In progress', tone: 'amber',
+    id: crew.current.jobId, title: words(crew.current.title), why: words(planned.reason) || WHY[planned.kind] || '', from: startedBy(planned), rounds: step?.round ?? 1, current: true, end: 'In progress', tone: 'amber',
     steps: order.slice(0, at + 1).map((id, i) => ({ id, state: i < at ? 'done' : 'now' }))
   }, ...rows].slice(0, limit)
 }

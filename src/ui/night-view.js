@@ -127,8 +127,10 @@ function trailList(doc, crew) {
   return h(doc, 'div', { class: 'trails' },
     h(doc, 'h3', { text: 'Who handled each job' }),
     rows.length ? h(doc, 'ol', { class: 'trailRows' }, rows.map(row => h(doc, 'li', { class: 'trail' + (row.current ? ' is-current' : ''), 'data-job': row.id },
-      h(doc, 'div', { class: 'trailTitle' }, h(doc, 'strong', { text: row.title }), row.why || row.rounds > 1 ? h(doc, 'small', { text: [row.why, row.rounds > 1 ? (row.current ? 'Round ' + row.rounds : 'Took ' + row.rounds + ' rounds') : ''].filter(Boolean).join('. ') }) : null),
-      h(doc, 'ol', { class: 'trailSteps' }, row.steps.map(step)),
+      h(doc, 'div', { class: 'trailTitle' }, h(doc, 'strong', { text: row.title }), row.why ? h(doc, 'small', {}, h(doc, 'b', { text: 'Why now: ' }), row.why) : null, row.rounds > 1 ? h(doc, 'small', { text: row.current ? 'Round ' + row.rounds : 'Took ' + row.rounds + ' rounds' }) : null),
+      h(doc, 'div', {},
+        row.from ? h(doc, 'p', { class: 'trailFrom' }, h(doc, 'span', { class: 'trailIcon ' + agentInfo(row.from).tone, 'aria-hidden': 'true' }, robot(doc, row.from)), `Set off by ${agentInfo(row.from).name}`) : null,
+        h(doc, 'ol', { class: 'trailSteps' }, row.steps.map(step))),
       h(doc, 'span', { class: 'status ' + row.tone, text: row.end }))))
       : h(doc, 'p', { text: 'The first job is about to start.' }))
 }

@@ -91,7 +91,7 @@ test('night page never builds HTML from run data', () => {
   const page = renderNightPage(doc, { crews: [crew], crew, now: NOW })
   const all = [...page.walk()]
   assert.equal(all.some(node => node.tagName === 'script' || node.tagName === 'img'), false)
-  assert.equal(all.filter(node => node.tagName === 'b').every(node => ['Proof: ', 'Why: '].includes(node.textContent) || node.attributes.id === 'nightPulseLabel'), true)
+  assert.equal(all.filter(node => node.tagName === 'b').every(node => ['Proof: ', 'Why: ', 'Why now: '].includes(node.textContent) || node.attributes.id === 'nightPulseLabel'), true)
   assert.equal(page.querySelectorAll('.itemTitle').some(node => node.textContent === '<b>Loyalty points</b>'), true)
 })
 

@@ -7,11 +7,11 @@ const options = [option('a'), option('b', { attempt: 2, data: { previousFailure:
 const known = { options, history: [], now: { tests: 24 }, remainingMin: 300 }
 
 test('Scout sees every choice, its signal and what just happened', () => {
-  const history = [{ title: 'Gift cards', agent: 'builder', status: 'blocked', rounds: 2, reason: 'refunds are wrong' }, { title: 'Tax', agent: 'mutation', status: 'accepted', rounds: 1, summary: 'added tests' }]
+  const history = [{ title: 'Gift cards', agent: 'builder', status: 'held', rounds: 2, reason: 'refunds are wrong' }, { title: 'Tax', agent: 'mutation', status: 'accepted', rounds: 1, summary: 'added tests' }]
   const prompt = buildScoutPrompt({ ...known, history })
   assert.match(prompt, /1\. \[builder\] Do a\. Signal: On the backlog/)
   assert.match(prompt, /try 2, last time: tests failed/)
-  assert.match(prompt, /Gift cards \[builder\]: blocked after 2 rounds\. refunds are wrong/)
+  assert.match(prompt, /Gift cards \[builder\]: held after 2 rounds\. refunds are wrong/)
   assert.match(prompt, /added tests/)
   assert.match(buildScoutPrompt(known), /first job/)
 })

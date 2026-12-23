@@ -2,13 +2,13 @@
 const AGENTS = [
   { id: 'scout', name: 'Scout', does: 'Finds the work and picks the next job' },
   { id: 'builder', name: 'Builder', does: 'Builds features from the backlog, with tests' },
-  { id: 'hunter', name: 'Bug Hunter', does: 'Compares code with the spec and proves bugs with failing tests' },
-  { id: 'fixer', name: 'Fixer', does: 'Makes the Bug Hunter\'s failing tests pass' },
+  { id: 'hunter', name: 'Bug Hunter', does: 'Tries to break every change, and the code around it' },
+  { id: 'fixer', name: 'Fixer', does: 'Repairs the bugs that the check room confirms' },
   { id: 'keeper', name: 'Contract Keeper', does: 'Turns each fixed bug into a rule you approve once' },
   { id: 'sonar', name: 'Sonar Fixer', does: 'Clears real SonarQube findings' },
   { id: 'mutation', name: 'Mutation Hunter', does: 'Writes tests that catch planted bugs' },
-  { id: 'reviewer', name: 'Reviewer', does: 'Challenges every change before it is accepted' },
-  { id: 'sentinel', name: 'Sentinel', does: 'Re-tests the night branch after every commit' }
+  { id: 'reviewer', name: 'Reviewer', does: 'Decides which reported bugs are real and what is good enough' },
+  { id: 'sentinel', name: 'Sentinel', does: 'Runs every test, then saves accepted work' }
 ]
 const DONE = ['accepted', 'clean']
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`
@@ -22,28 +22,33 @@ export function agentRows(state) {
       ...agent, tried: mine.length, accepted, held: mine.filter(job => job.status === 'held').length,
       status: activeAgent(current) === agent.id ? 'working' : 'idle', doing: activeAgent(current) === agent.id ? current.title : null
     }
-    return { ...row, ...metricFor(agent.id, { mine, accepted, counts, bugs }) }
+    return { ...row, ...metricFor(agent.id, { mine, accepted, counts, bugs, jobs }) }
   })
 }
 
-// While a job is under review or being checked, that agent is the one at work.
+// The job moves from agent to agent, so the one at work is whoever has it now.
 export function activeAgent(current) {
   if (!current) return null
-  if (/review/.test(current.step ?? '')) return 'reviewer'
-  if (/check|commit|metrics/.test(current.step ?? '')) return 'sentinel'
+  if (/commit|metrics/.test(current.step ?? '')) return 'sentinel'
+  const here = current.trail?.at(-1)
+  if (here?.outcome === null) return here.agent
   return current.agent
 }
 
-function metricFor(id, { mine, accepted, counts, bugs }) {
+// Agents often help in someone else's job, so their stops count, not only the jobs that started with them.
+function metricFor(id, { mine, accepted, counts, bugs, jobs }) {
+  const visits = at => jobs.flatMap(job => job.trail ?? []).filter(stop => stop.at === at)
+  const helped = at => ({ tried: visits(at).length, accepted: visits(at).length, held: 0 })
+  const items = list => list.reduce((sum, bug) => sum + bug.items.length, 0)
   if (id === 'scout') return { tried: counts.planned, accepted: counts.planned, held: 0, metric: plural(counts.planned, 'job') + ' planned' }
   if (id === 'reviewer') return { tried: counts.reviews, accepted: counts.approvals, held: counts.reviews - counts.approvals, metric: `${counts.reviews - counts.approvals} of ${plural(counts.reviews, 'review')} sent back` }
   if (id === 'sentinel') return { tried: counts.checks, accepted: counts.commits, held: counts.reverts, metric: plural(counts.commits, 'commit') + ' verified' }
-  if (id === 'hunter') return { metric: plural(bugs.filter(bug => ['found', 'fixed'].includes(bug.status)).reduce((sum, bug) => sum + bug.items.length, 0), 'bug') + ' proved' }
-  if (id === 'mutation') return { metric: plural(mine.reduce((sum, job) => sum + (job.killed ?? 0), 0), 'planted bug') + ' caught' }
+  if (id === 'hunter') return { ...helped('hunt'), metric: plural(items(bugs.filter(bug => ['found', 'fixed'].includes(bug.status) && bug.foundBy === 'hunter')), 'bug') + ' confirmed' }
+  if (id === 'fixer') return { ...helped('fix'), metric: plural(items(bugs.filter(bug => bug.status === 'fixed')), 'bug') + ' fixed' }
+  if (id === 'mutation') return { tried: mine.length + visits('strengthen').length, accepted: accepted + visits('strengthen').length, metric: plural(jobs.reduce((sum, job) => sum + (job.killed ?? 0), 0), 'planted bug') + ' caught' }
   if (id === 'sonar') return { metric: plural(mine.filter(job => job.status === 'accepted').reduce((sum, job) => sum + (job.findings ?? 0), 0), 'finding') + ' fixed' }
   if (id === 'keeper') return { metric: plural(accepted, 'rule') + ' drafted' }
-  if (id === 'builder') return { metric: plural(accepted, 'feature') + ' built' }
-  return { metric: plural(accepted, 'fix').replace('fixs', 'fixes') + ' accepted' }
+  return { metric: plural(accepted, 'feature') + ' built' }
 }
 
 /** @type {Array<[string, string, (value: any) => string]>} */
@@ -62,7 +67,6 @@ export function renderNightReport(state, now = Date.now()) {
   const { jobs, bugs, contracts = [], before, name, started, ended, pr, branch, stats } = state
   const accepted = jobs.filter(job => job.status === 'accepted' && job.commit)
   const held = jobs.filter(job => job.status === 'held')
-  const paused = jobs.filter(job => job.status === 'blocked')
   const hours = (((ended ?? now) - started) / 3600000).toFixed(1)
   const lines = [`# Morning report: ${name}`, '', `**${plural(accepted.length, 'change')} accepted in ${hours} hours.** ${pr ? `They are on [draft PR #${pr.number}](${pr.url}), branch \`${branch}\`, waiting for you.` : `They are on local branch \`${branch}\`.`} Nothing was merged.`, '', ...comparison(before, state.now), '']
   lines.push('## Accepted', '', ...(accepted.length ? accepted.map(job => `- **${job.title}** (${job.agent}, \`${job.commit.slice(0, 7)}\`): ${job.summary || 'no summary'} Proof: ${job.proof || 'suite passed'}.`) : ['Nothing passed every check.']), '')
@@ -71,7 +75,6 @@ export function renderNightReport(state, now = Date.now()) {
   const active = contracts.filter(contract => contract.status === 'approved')
   if (waiting.length) lines.push('## Rules waiting for your approval', '', 'Approve a rule once and every later change has to pass its test, tonight and on later nights.', '', ...waiting.map(contract => `- **${contract.title}** (${contract.id}): ${contract.rule} Why: ${contract.why} Proof: ${contract.proof}.`), '')
   if (active.length) lines.push('## Rules you approved', '', ...active.map(contract => `- **${contract.title}**: ${contract.rule}${contract.note ? ` Not enforced: ${contract.note}` : ''}`), '')
-  if (paused.length) lines.push('## Jobs that paused for a bug in other code', '', ...paused.map(job => `- ${job.title}: ${oneLine(job.reason)}. ${jobs.some(later => later.key === job.key && later.status === 'accepted') ? 'It went on after the fix and was accepted.' : 'It has not been finished yet.'}`), '')
   lines.push('## What did not work', '')
   lines.push(...(held.length ? held.map(job => `- ${job.title}, try ${job.attempt}: ${oneLine(job.reason) || 'no reason recorded'}`) : ['- No job was rejected.']))
   if (stats.restarts) lines.push(`- The supervisor restarted ${plural(stats.restarts, 'time')} and resumed from its saved steps.`)

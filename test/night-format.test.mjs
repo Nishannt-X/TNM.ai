@@ -193,7 +193,7 @@ test('every supported event has a plain sentence and unknown events are skipped'
   assert.deepEqual(say(10), ['Sentinel', '', 'Sentinel measured the night branch', '22 tests · 70.5% coverage · 80% of planted bugs caught'])
   assert.deepEqual(say(11), ['Sentinel', 'green', 'Sentinel pushed 1111111', 'To night/corner-shop'])
   assert.deepEqual(say(12), ['Sentinel', 'green', 'CI passed on 1111111', ''])
-  assert.deepEqual(say(13), ['Crew', 'amber', 'Bug noticed: Refund rounds down', 'shop/refunds.mjs'])
+  assert.deepEqual(say(13), ['Crew', 'amber', 'An agent called in Bug Hunter', 'Refund rounds down'])
   assert.deepEqual(say(14), ['Crew', 'red', 'Bug proved by a failing test: Refund rounds down', 'Expected 1.00, got 0.99'])
   assert.deepEqual(say(15), ['Builder', 'red', 'Sent back: Gift cards', 'Tests failed on round 3'])
   assert.deepEqual(say(16), ['Sentinel', 'red', 'Sentinel reverted 2222222', 'CI failed'])
@@ -228,7 +228,7 @@ test('event sentences cope with missing and odd data', () => {
   assert.equal(row('release', 'draft'), null)
   assert.equal(row('bus', 'published', { type: 'bug.proved', bug: 'Just a title' }).detail, '')
   assert.equal(row('bus', 'published', { type: 'bug.proved', title: 'T', expected: 'x' }).detail, 'Expected x, got something else')
-  assert.equal(row('bus', 'published', { type: 'bug.noticed' }).title, 'Bug noticed: a bug')
+  assert.equal(row('bus', 'published', { type: 'bug.noticed' }).title, 'An agent called in Bug Hunter')
   assert.equal(row('bus', 'published', { type: 'task.done' }), null)
   assert.equal(row('bus', 'claimed'), null)
   assert.equal(row('sentinel', 'measured').detail, '')
@@ -524,4 +524,17 @@ test('rounds that a settled job skipped are not shown as events', () => {
   const crew = { jobs: [{ id: 'J2', title: 'Hunt', rounds: 1, status: 'clean' }], timeline: [row('work1', 'hunter'), row('check1', 'sentinel'), row('work2', 'hunter'), row('check2', 'sentinel')] }
   assert.equal(nightFeed(crew).length, 2)
   assert.equal(nightFeed({ ...crew, jobs: [] }).length, 4)
+})
+
+test('trails say why Scout chose a job, which agent set it off, and when it paused', () => {
+  const job = (id, extra) => ({ id, kind: 'feature', agent: 'builder', status: 'accepted', title: id, rounds: 1, endedAt: Number(id.slice(1)), review: { verdict: 'approve' }, ...extra })
+  const rows = trails({ jobs: [job('J1', { status: 'blocked', why: 'Asked for most' }), job('J2', { kind: 'bughunt', agent: 'hunter', askedBy: 'reviewer' }), job('J3', { kind: 'bugfix', agent: 'fixer' }), job('J4', { askedBy: '__proto__' })] })
+  assert.deepEqual(rows.map(row => row.from), [null, 'hunter', 'reviewer', null])
+  assert.deepEqual([rows[3].end, rows[3].why], ['Paused for a bug elsewhere', 'Asked for most'])
+  const live = trails({ jobs: [], current: { jobId: 'J5', title: 'T', step: 'work1' }, timeline: [{ role: 'scout', event: 'planned', data: { agent: 'mutation', kind: 'tests', reason: 'Weak tests', askedBy: 'reviewer' } }] })[0]
+  assert.deepEqual([live.why, live.from], ['Weak tests', 'reviewer'])
+  const say = (role, event, data) => describeNight({ at: iso(1), role, event, data })
+  assert.equal(say('scout', 'planned', { title: 'Tax', chosen: true, reason: 'Money' }).title, 'Scout chose: Tax')
+  assert.equal(say('bus', 'published', { type: 'tests.asked', from: 'reviewer', title: 'No zero rate' }).title, 'Reviewer called in Mutation Hunter')
+  assert.equal(say('release', 'blocked', { title: 'Gift cards', reason: 'Tax first' }).title, 'Paused: Gift cards')
 })

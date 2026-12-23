@@ -229,11 +229,11 @@ const nightMetricKeys = ['tests', 'coverage', 'mutationScore', 'sonarIssues', 'f
 const nightStatKeys = ['tirionCalls', 'inputTokens', 'outputTokens', 'costUsd', 'waits', 'waitedMin', 'restarts', 'omegaCheckpoints', 'omegaResumes', 'heartbeats', 'maxGapMs']
 const nightEventNumbers = ['index', 'step', 'round', 'attempt', 'pass', 'fail', 'tests', 'coverage', 'mutationScore', 'killed', 'total', 'score', 'ms',
   'inputTokens', 'outputTokens', 'costUsd', 'gapMs', 'boot', 'boots', 'cycle', 'cycles', 'hours', 'waitMs', 'waitMin', 'waitedMin', 'remainingMin',
-  'findings', 'issues', 'open', 'files', 'added', 'deleted', 'lines', 'count', 'planned', 'number', 'mutants', 'survivors', 'restarts', 'waits']
+  'findings', 'issues', 'open', 'files', 'added', 'deleted', 'lines', 'count', 'planned', 'number', 'mutants', 'survivors', 'restarts', 'waits', 'options']
 const nightEventText = { id: 40, jobId: 40, kind: 20, agent: 20, title: 120, module: 80, file: 160, reason: 240, message: 160, stage: 40, verdict: 40,
   risk: 20, notes: 240, proof: 160, summary: 240, commit: 40, sha: 40, status: 20, type: 40, gate: 20, conclusion: 20, role: 40, model: 80,
-  route: 80, expected: 160, actual: 160, name: 80, signal: 20, mode: 20, state: 20, branch: 80 }
-const nightEventFlags = ['ok', 'retry', 'clean', 'held', 'passed', 'accepted', 'fixed']
+  route: 80, expected: 160, actual: 160, name: 80, signal: 20, mode: 20, state: 20, branch: 80, askedBy: 20, from: 20, to: 20 }
+const nightEventFlags = ['chosen', 'ok', 'retry', 'clean', 'held', 'passed', 'accepted', 'fixed']
 const nightEventTimes = ['until', 'parkedUntil', 'retryAfter', 'resumeAt']
 const githubUrl = value => typeof value === 'string' && value.length <= 200 && !value.includes('..') &&
   /^https:\/\/github\.com\/[\w./-]{1,160}$/.test(value) ? value : null
@@ -289,7 +289,7 @@ function nightJob(job) {
     id: job.id, kind: clip(job.kind, 20), agent: agentOf(job.agent), title: clip(job.title, 120), status: clip(job.status, 12),
     proof: clip(job.proof, 160), summary: clip(job.summary, 240), reason: clip(job.reason, 240), rounds: whole(job.rounds),
     attempt: whole(job.attempt), killed: measure(job.killed), findings: measure(job.findings), commit: commitOf(job.commit),
-    startedAt: whole(job.startedAt), endedAt: whole(job.endedAt), review
+    startedAt: whole(job.startedAt), endedAt: whole(job.endedAt), why: clip(job.why, 400), askedBy: agentOf(job.askedBy), waitsFor: clip(job.waitsFor, 12), key: clip(job.key, 160), review
   }
 }
 

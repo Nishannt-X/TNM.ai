@@ -4,7 +4,7 @@ import { robot } from './crew-view.js'
 import { activePath, agentBoard, agentInfo, changeJobs, heroInfo, plural, stepOf, trails } from './night-format.js'
 
 const SVG = 'http://www.w3.org/2000/svg'
-export const SCENE = { width: 1430, height: 660 }
+export const SCENE = { width: 1430, height: 720 }
 const TILE = { w: 62, h: 31, depth: 14 }
 const SLAB = { w: 34, h: 17, depth: 6 }
 const SLAB_STEP = 8
@@ -34,8 +34,11 @@ const ARROWS = [
   { id: 'sentinel-reviewer', from: [980, 490], to: [1043, 459] },
   { id: 'hunter-fixer', from: [658, 271], to: [720, 302], tone: 'bug' },
   { id: 'fixer-keeper', from: [722, 343], to: [610, 400], tone: 'bug', label: 'new rule', labelAt: [652, 366, 'end'] },
-  { id: 'sent-back', from: GATES.backOut, to: GATES.backIn, tone: 'back', label: 'sent back', labelAt: [764, 500, 'end'] }
+  { id: 'sent-back', from: GATES.backOut, to: GATES.backIn, tone: 'back', label: 'sent back', labelAt: [764, 500, 'end'] },
+  { id: 'ask-hunter', from: [1050, 392], to: [700, 217], tone: 'ask', label: 'asks for help', labelAt: [905, 300, 'start'] }
 ]
+// After every job the code is different, so Scout looks at everything again.
+const LOOP = [[1290, 420], [1290, 470], [1000, 660], [330, 660], [172, 540]]
 
 export function s(doc, tag, props = {}, ...kids) {
   const node = doc.createElementNS(SVG, tag)
@@ -103,6 +106,11 @@ function arrow(doc, { id, from, to, wide, tone = '', label, labelAt }, active) {
     label ? s(doc, 'text', { class: 'arrowLabel', x: labelAt[0], y: labelAt[1], 'text-anchor': labelAt[2] }, label) : null)
 }
 
+function loop(doc, active) {
+  const legs = LOOP.slice(1).map((to, i) => arrow(doc, { id: 'loop-' + (i + 1), from: LOOP[i], to, tone: 'loop' }, active))
+  return s(doc, 'g', { class: 'loopBack' }, legs, s(doc, 'text', { class: 'arrowLabel', x: 665, y: 692, 'text-anchor': 'middle' }, 'the code has changed, so Scout looks at everything again'))
+}
+
 // Who the current job belongs to, also while the Reviewer or Sentinel has it.
 export function jobOwner(crew) {
   const planned = (crew.timeline ?? []).findLast(event => event.role === 'scout' && event.event === 'planned')
@@ -126,6 +134,7 @@ export function activeRoute(crew, now) {
 export function litArrows(route) {
   if (!route) return []
   const [from, to] = route
+  if (from === 'reviewer' && to === 'hunter') return ['ask-hunter']
   if (from === 'scout') return ['plan-make', ...(to === 'fixer' ? ['hunter-fixer'] : []), ...(to === 'keeper' ? ['fixer-keeper'] : [])]
   if (to === 'sentinel') return ['make-check']
   if (to === 'reviewer') return ['sentinel-reviewer']
@@ -206,6 +215,7 @@ export function renderStage(doc, { crew, now, selected = null }) {
   const lit = litArrows(route)
   return s(doc, 'svg', { class: 'stageScene', viewBox: `0 0 ${SCENE.width} ${SCENE.height}`, role: 'group', 'aria-label': 'Work moves from Plan to Make to Check to Save', 'data-key': stageKey(crew, now, selected) },
     ISLANDS.map(item => island(doc, item)),
+    loop(doc, !route && !crew.ended && Boolean(crew.jobs?.length)),
     ARROWS.map(item => arrow(doc, item, lit.includes(item.id))),
     path ? s(doc, 'path', { class: 'road is-active', d: path, 'data-route': route.join('-') }) : null,
     tiles.map(tile => tile.node),
