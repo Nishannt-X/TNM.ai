@@ -182,7 +182,6 @@ a.commit:hover{color:var(--ink);text-decoration:underline}
 .trailStep{display:flex;align-items:center;gap:7px;font-size:13px}
 .trailStep+.trailStep:before{content:"";width:7px;height:7px;margin:0 12px 0 9px;border:solid var(--muted);border-width:1.8px 1.8px 0 0;transform:rotate(45deg)}
 .trailIcon svg{display:block;width:22px;height:20px}
-.trailStep.is-next{opacity:.42}
 .trailStep.is-now .trailName{color:var(--accent);font-weight:640}
 .trailStep.is-now .trailIcon{animation:breathe 1s ease-in-out infinite}
 .srOnly{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}

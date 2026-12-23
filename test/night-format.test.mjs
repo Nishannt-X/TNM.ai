@@ -511,8 +511,8 @@ test('trails show who handled each job, in order, and how it ended', () => {
   ])
   assert.match(rows[1].why, /Bug Hunter proved/)
   const live = step => trails({ ...crew, current: { jobId: 'J6', title: 'Clean up', step } })[0]
-  assert.deepEqual(live('work1').steps.map(step => step.state), ['done', 'now', 'next', 'next', 'next'])
-  assert.deepEqual(live('review2').steps.map(step => step.state), ['done', 'done', 'done', 'now', 'next'])
+  assert.deepEqual(live('work1').steps.map(step => step.state), ['done', 'now'])
+  assert.deepEqual(live('review2').steps.map(step => step.state), ['done', 'done', 'done', 'now'])
   assert.deepEqual([live('review2').rounds, live('commit').steps[1].state, live('check1').steps[2].id], [2, 'now', 'sentinel'])
   assert.equal(trails({ ...crew, ended: 1, current: { jobId: 'J6' } }).length, 5)
   assert.equal(trails(crew, 2).length, 2)
