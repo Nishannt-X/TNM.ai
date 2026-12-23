@@ -510,7 +510,7 @@ test('state sanitizes night crews of version 2 through an allow-list', async t =
   assert.equal(crew.target, 'Corner Shop')
   assert.deepEqual(crew.pr, { number: 7, url: 'https://github.com/Nishannt-X/TNM.ai/pull/7' })
   assert.equal(crew.headSha, 'a'.repeat(40))
-  assert.deepEqual(crew.current, { jobId: 'J003', agent: 'fixer', title: 'Make 3 failing tests pass in refunds.mjs', step: 'fix', since: Date.parse(at(20)), trail: [{ agent: 'scout', at: 'plan', outcome: 'done', note: 'w'.repeat(240), start: 1, end: 2 }] })
+  assert.deepEqual(crew.current, { jobId: 'J003', agent: 'fixer', title: 'Make 3 failing tests pass in refunds.mjs', step: 'fix', since: Date.parse(at(20)), trail: [{ agent: 'scout', at: 'plan', outcome: 'done', note: 'w'.repeat(239) + '…', start: 1, end: 2 }] })
   assert.deepEqual(crew.agents.map(a => a.id), ['scout', 'fixer'])
   assert.equal(crew.agents[1].name.length, 40)
   assert.equal(crew.agents[1].does.length, 120)

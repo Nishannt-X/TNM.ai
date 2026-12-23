@@ -50,23 +50,22 @@ test('pulse follows heartbeat recency', () => {
   assert.equal(pulse(crew(), T0 + 11 * 60000).tone, 'green')
   assert.equal(pulse(crew(), T0 + 11 * 60000).detail, 'Heartbeat 1m ago')
   assert.equal(pulse(crew(), T0 + 15 * 60000).label, 'Quiet')
-  assert.deepEqual([pulse(crew(), T0 + 30 * 60000).tone, pulse(crew(), T0 + 30 * 60000).label], ['red', 'No signal'])
+  assert.deepEqual([pulse(crew(), T0 + 30 * 60000).tone, pulse(crew(), T0 + 30 * 60000).label], ['done', 'Stopped'])
   assert.equal(pulse(crew({ lastHeartbeat: null }), T0 + 90000).tone, 'green')
   assert.equal(pulse(crew({ lastHeartbeat: null, updated: null }), T0).label, 'No signal')
   assert.deepEqual([pulse(crew({ ended: T0 }), T0).tone, pulse(crew({ ended: T0 }), T0).label], ['done', 'Shift complete'])
 })
 
-test('a shift silent for over 30 minutes is stopped, not running', () => {
+test('a shift silent for over 5 minutes is stopped, not running', () => {
   const beat = T0 + 10 * 60000
-  assert.equal(isStopped(crew(), beat + 30 * 60000), false)
-  assert.equal(isStopped(crew(), beat + 30 * 60000 + 1), true)
+  assert.equal(isStopped(crew(), beat + 5 * 60000), false)
+  assert.equal(isStopped(crew(), beat + 5 * 60000 + 1), true)
   assert.equal(isStopped(crew({ ended: T0 }), T0 + 9 * 3600000), false)
   assert.equal(isStopped(crew({ lastHeartbeat: null, updated: null }), T0 + 9 * 3600000), false)
   assert.equal(isStopped(null, T0), false)
   const stopped = pulse(crew(), T0 + 60 * 60000)
   assert.deepEqual(stopped, { tone: 'done', label: 'Stopped', detail: 'Stopped early, last heartbeat 50m ago' })
-  assert.deepEqual([pulse(crew(), T0 + 17 * 60000).tone, pulse(crew(), T0 + 17 * 60000).label], ['red', 'No signal'])
-  assert.deepEqual([pulse(crew(), T0 + 40 * 60000).tone, pulse(crew(), T0 + 40 * 60000).label], ['red', 'No signal'])
+  assert.deepEqual([pulse(crew(), T0 + 14 * 60000).tone, pulse(crew(), T0 + 14 * 60000).label], ['amber', 'Quiet'])
   assert.equal(pulse(crew({ ended: T0 }), T0 + 9 * 3600000).label, 'Shift complete')
 })
 

@@ -4,7 +4,7 @@
 
 Built for the WeMakeDevs [Night Shift](https://www.wemakedevs.org/hackathons/nightshift) hackathon with **Tirion** (every agent), **Future AGI Omega** (durable workflows and memory) and **SonarQube Cloud** (findings and the quality gate).
 
-![How the nine agents hand work to each other](docs/night-manager-flow.svg)
+![The crew map in the console: Plan, Make, Check, Repair, Rules and Save](docs/crew-map.png)
 
 ## The chore
 
@@ -16,22 +16,24 @@ Every team has a list nobody gets to: small features, code that no longer matche
 |---|---|---|
 | **Scout** | The next job, chosen from bugs, SonarQube findings, the backlog and weak tests | SonarQube findings are used only when its scan matches the current commit |
 | **Builder** | A backlog feature with tests | At least 60% of the bugs planted in the new code must be caught by its tests |
-| **Bug Hunter** | A failing test for each place where code breaks its spec | The test must fail by assertion while every other test passes. Finding nothing is a valid result |
-| **Fixer** | The fix for a proven bug | The hunter's test and all other tests pass |
+| **Bug Hunter** | An input that makes the code break its spec, for new work and for old modules | The Reviewer has to reproduce it before it counts. Finding nothing is a valid result |
+| **Fixer** | The fix for a confirmed bug, with a test | The test must fail without the fix and pass with it |
 | **Contract Keeper** | A rule that stops that kind of bug, for you to approve once | The rule's test must fail on the code from before the fix |
 | **Sonar Fixer** | Fixes for real SonarQube findings | Tests pass, nothing is suppressed, and SonarQube scans it again |
 | **Mutation Hunter** | Tests for bugs the suite would miss | At least 40% of the listed surviving planted bugs must now be caught |
-| **Reviewer** | An attempt to break every change, in its own copy | It runs its own experiments, and must give the exact failing input to send work back |
-| **Sentinel** | A tested commit on the night branch | The suite runs again after each commit, and a failure rolls it back. GitHub Actions and SonarQube then check the push |
+| **Reviewer** | A verdict on every change and every reported bug, from its own copy | It runs its own experiments, and must give the exact failing input to send work back |
+| **Sentinel** | The first check on every change, and the tested commit at the end | The full suite runs in a clean copy, and again after the commit. A failure rolls the commit back. GitHub Actions and SonarQube then check the push |
 
 ## How a job works
 
-1. Scout picks a job. The agent gets its own copy of the app and works there with real tools: it reads, edits and runs tests.
-2. Independent checks run in a fresh, sandboxed copy. The agent never grades its own work.
-3. The Reviewer reads the change. If the checks or the Reviewer say no, the agent gets the exact reason and continues in the same copy, for up to three rounds.
-4. Accepted work becomes a commit on `night/<run>` and is pushed to one draft pull request. Rejected work goes in the morning report with its reason.
+One package of work travels between rooms. What each agent finds decides where it goes next, so two jobs rarely take the same way.
 
-**Work flows between agents.** A bug the Builder notices goes to the Bug Hunter. A proven bug goes to the Fixer. A fix goes to the Contract Keeper. A push leads to a new SonarQube scan, and its findings go back to Scout.
+1. **Plan.** Scout reads the bugs, SonarQube findings, backlog and weak tests, and picks one job. It says why.
+2. **Make.** The Builder, Sonar Fixer or Mutation Hunter works in its own copy of the app with real tools. They help each other: if the Builder's tests miss too many planted bugs, the Mutation Hunter strengthens them before the work moves on.
+3. **Check.** Sentinel runs the tests in a clean, sandboxed copy. The Bug Hunter tries to break the change. The Reviewer judges it. Nothing skips this room, and nobody grades their own work.
+4. **Repair.** A confirmed bug goes to the Fixer, and the fix goes back to Sentinel to be checked again. Work that is simply not good enough goes back to its maker with the exact reason, up to three tries.
+5. **Save.** Accepted work becomes a commit on `night/<run>`, pushed to one draft pull request. Rejected work goes in the morning report with its reason.
+6. **Rules.** After a fixed bug, the Contract Keeper drafts a rule against it for you to approve. Then Scout looks at the changed code again.
 
 ### Contracts: approve once, protected from then on
 
@@ -44,10 +46,21 @@ After a bug is fixed, the Contract Keeper drafts a rule in plain words with a re
 - Agents may change only `shop/*.mjs` and `test/shop-*.test.mjs`. The spec, the backlog, the checks and CI are out of reach.
 - `main` is never pushed to, and nothing is merged.
 
+## The console
+
+`npm run web` opens it on your own machine only.
+
+- **Night Shift** shows the map above live: who is working, where the package is, and the way every job really went. A chip at the top of each page says what is running, or that nothing is.
+- **Replay**: every past run in **History** can be played back from its log. Follow the whole run or one bug, from where it was found to its fix and its rule. Nothing in a replay is scripted.
+- **Morning report** gives the result in one paragraph, then the proof.
+- **Contracts** is where you approve or reject rules.
+
+![A past run played back from its log](docs/replay.png)
+
 ## How we use the tools
 
-- **Tirion** does all the agent work: each job is one or more headless sessions (`src/worker.mjs`). Quota, rate limits, timeouts and refused commands are told apart. When the allowance runs out, the shift waits for the reset and continues the same job. Tirion also wrote most of the current version; its prompts are in [docs/tirion](docs/tirion).
-- **Omega** runs each job as a durable workflow with a checkpoint after every step (`src/job.mjs`). `@future-agi/omega-memory` keeps lessons from rejected tries, and holds proposed contracts in quarantine until a person approves them (`src/contracts.mjs`).
+- **Tirion** does all the agent work: each stop of a job is a headless session (`src/worker.mjs`). Quota, rate limits, timeouts and refused commands are told apart. When the allowance runs out, the shift waits for the reset and continues the same job. Tirion also wrote most of the current version; its prompts are in [docs/tirion](docs/tirion).
+- **Omega** runs each job as a durable workflow with a checkpoint after every stop (`src/package.mjs`). `@future-agi/omega-memory` keeps lessons from rejected tries, and holds proposed contracts in quarantine until a person approves them (`src/contracts.mjs`).
 - **SonarQube Cloud** scans the night pull request after each push. Its findings become jobs, and the next scan shows whether the fix worked (`src/remote.mjs`). The same gate protects this repository.
 
 ## The app the agents work on

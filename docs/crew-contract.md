@@ -8,16 +8,17 @@ One supervisor runs agent jobs one at a time against a target app (`shop/`), on 
 | kind | agent | goal | proof needed on top of the common checks |
 |---|---|---|---|
 | `feature` | builder | implement one backlog item with tests | new module and new test file exist; at least 60% of mutants in the changed modules are killed by the shop suite |
-| `bughunt` | hunter | compare one module with shop/SPEC.md and write one test per real deviation | the new test file FAILS on the current code by assertion while every other test passes; or an honest "no bug found" |
-| `bugfix` | fixer | make the hunter's failing tests pass | those tests now pass, and so does everything else |
+| `bughunt` | hunter | compare one module with shop/SPEC.md and report inputs that break it | the reviewer reproduces it, then the fixer's new test fails without the fix and passes with it; or an honest "no bug found" |
+| `bugfix` | fixer | fix a confirmed bug that is still open | a test fails without the fix and passes with it, and so does everything else |
+| `contract` | keeper | draft a rule with a test against a fixed bug | the rule's test fails on the code from before the fix |
 | `sonar` | sonar | fix the SonarQube findings listed for one file | no suppressions or comment-only edits; the suite passes |
 | `tests` | mutation | kill the listed surviving mutants of one module | only test files changed; at least 40% of the listed survivors die |
 | `repair` | fixer | make the night branch's failed CI or gate pass | the suite passes |
 
-Common checks: only `shop/*.mjs` and `test/shop-*.test.mjs` may change; never SPEC.md or backlog.json; at most 700 changed lines; no suppressions; no dangerous APIs; every shop test passes in a fresh sandboxed copy (except the hunter's new test). Existing test lines may be removed only by `bugfix` and `repair`, at most 15 lines, and the reviewer is told.
+Common checks: only `shop/*.mjs` and `test/shop-*.test.mjs` may change; never SPEC.md or backlog.json; at most 700 changed lines; no suppressions; no dangerous APIs; every shop test passes in a fresh sandboxed copy. Existing test lines may be removed only by `bugfix` and `repair`, at most 15 lines, and the reviewer is told.
 
 ## src/worker.mjs: `agent(prompt, { cwd, role, mode, timeoutMs })`
-`mode` is 'edit' or 'read'. Shares routing, parking, usage, and events with `ask`. Returns `{ text, result }`, where `result` is the parsed JSON after the last line starting with `RESULT:` or null.
+`mode` is 'edit', 'read' or 'probe' (experiments in a throwaway copy). Shares routing, parking, usage, and events with `ask`. Returns `{ text, result }`, where `result` is the parsed JSON after the last line starting with `RESULT:` or null.
 
 ## src/workspace.mjs
 - `openIntegration({ repoDir, dir, branch, baseRef })` -> `{ dir, head() , commit(message), apply(patch), reset(sha), push() }`: a git worktree for the night branch. Reuses it when it exists.
@@ -31,10 +32,15 @@ Common checks: only `shop/*.mjs` and `test/shop-*.test.mjs` may change; never SP
 - `mutationScore({ dir, module, max, only })` -> `{ killed, total, score, survivors: [{ line, from, to, id }] }`.
 - `verifyJob({ job, from, patch, files, modulesDir, scratch })` -> `{ ok, stage, output, proof }`. Stages in order: scope, suppression, safety, suite, proof. Never throws. `proof` is a short factual sentence, for example "9 of 12 planted bugs caught".
 
-## src/job.mjs
-- `runJob({ job, dir, from, modulesDir, workers, log })` -> `{ status: 'accepted'|'held'|'clean', patch, files, proof, summary, review, rounds, bugs, reason }`. `clean` is a hunter that found nothing. `workers = { work(prompt, cwd), review(prompt, cwd), verify(input) }`.
-- Omega steps: work1, check1, review1, work2, check2, review2, work3, check3, review3, final. Later rounds do nothing once a round is accepted. Each later round continues in the same workspace and gets the exact failure and the reviewer's notes.
-- Resumes from `omega.json` after a crash.
+## src/package.mjs
+- `runPackage({ job, dir, from, modulesDir, workers, log })` takes one job through its stops. `workers = { work(role, ...), probe(role, ...), verify, weakness, regression }`.
+- `route(job, state, seen)` is pure and decides the next stop from what was just seen: `make`, `check`, `strengthen`, `hunt`, `judge`, `fix`, then the end. A bug hunt starts at `hunt`, a bug fix at `fix`. Rules and test-only jobs skip `hunt`.
+- Limits: 20 stops for a job, 3 tries for each maker. At the limit the job is held with its reason.
+- Every stop is an Omega step with a checkpoint. After a crash the job continues at the last finished stop, in the same workspace.
+- Returns `{ status: 'accepted'|'held'|'clean', patch, files, proof, summary, review, rounds, bugs, noticed, trail, reason, ... }`. `clean` means a hunt found nothing.
+
+## src/story.mjs
+`buildStory(rows, { jobs, bugs, contracts })` -> `{ moments, stories }` from the log of any run. The replay page plays it (`GET /api/story?run=ID`).
 
 ## src/planner.mjs (pure)
 `nextJob({ backlog, history, sonarIssues, sonarFresh, scores, hashes, ci, bugs })` -> job or null.

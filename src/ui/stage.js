@@ -30,13 +30,15 @@ const ROOM = {
 }
 // The doors between two rooms, in walking order.
 const TO_MAKE = [[165, 533], [325, 452]]
-const TO_CHECK = [[435, 398], [795, 218]]
-const TO_REPAIR = [[772, 292], [772, 500]]
+// Every change enters the check room at Sentinel, fresh from a maker or back from the Fixer.
+const TO_CHECK = [[274, 309], [622, 135]]
+const BACK_TO_MAKE = [[606, 213], [354, 339]]
+const TO_REPAIR = [[866, 300], [866, 500]]
 const TO_RULES = [[885, 567], [990, 620]]
-const FROM_REPAIR = [[892, 500], [892, 302]]
+const FROM_REPAIR = [[748, 512], [748, 206]]
 const WAYS = {
   'plan-make': TO_MAKE, 'plan-check': [...TO_MAKE, ...TO_CHECK], 'plan-repair': [...TO_MAKE, ...TO_CHECK, ...TO_REPAIR],
-  'make-check': TO_CHECK, 'check-make': [[735, 290], [545, 385]], 'check-repair': TO_REPAIR, 'repair-check': FROM_REPAIR,
+  'make-check': TO_CHECK, 'check-make': BACK_TO_MAKE, 'check-repair': TO_REPAIR, 'repair-check': FROM_REPAIR,
   'repair-rules': TO_RULES, 'rules-check': [...TO_RULES.toReversed(), ...FROM_REPAIR], 'check-rules': [...TO_REPAIR, ...TO_RULES], 'check-save': [[1075, 303], [1310, 420]]
 }
 // Every arrow that is always on the floor.
@@ -44,15 +46,15 @@ const ARROWS = [
   { id: 'plan-make', from: TO_MAKE[0], to: TO_MAKE[1], wide: true },
   { id: 'make-check', from: TO_CHECK[0], to: TO_CHECK[1], wide: true },
   { id: 'check-save', from: [1075, 303], to: [1310, 420], wide: true },
-  { id: 'check-make', from: [735, 290], to: [545, 385], tone: 'back', label: 'sent back', labelAt: [664, 366, 'start'] },
-  { id: 'check-repair', from: TO_REPAIR[0], to: TO_REPAIR[1], tone: 'bug', label: 'real bug', labelAt: [752, 432, 'end'] },
-  { id: 'repair-check', from: FROM_REPAIR[0], to: FROM_REPAIR[1], tone: 'good', label: 'fixed, check it again', labelAt: [912, 408, 'start'] },
+  { id: 'check-make', from: BACK_TO_MAKE[0], to: BACK_TO_MAKE[1], tone: 'back', label: 'sent back', labelAt: [506, 300, 'start'] },
+  { id: 'check-repair', from: TO_REPAIR[0], to: TO_REPAIR[1], tone: 'bug', label: 'real bug', labelAt: [886, 408, 'start'] },
+  { id: 'repair-check', from: FROM_REPAIR[0], to: FROM_REPAIR[1], tone: 'good', label: 'fixed, check it again', labelAt: [730, 408, 'end'] },
   { id: 'repair-rules', from: TO_RULES[0], to: TO_RULES[1], tone: 'rule', label: 'new rule', labelAt: [952, 574, 'start'] },
   { id: 'sentinel-hunter', from: [736, 134], to: [794, 163] },
   { id: 'hunter-reviewer', from: [906, 219], to: [964, 248] },
   { id: 'keeper-you', from: [1090, 624], to: [1146, 597], tone: 'rule' },
   { id: 'builder-mutation', from: [274, 356], to: [330, 384] }, { id: 'mutation-builder', from: [316, 408], to: [260, 380] },
-  { id: 'mutation-sonar', from: [444, 441], to: [500, 469] }, { id: 'sonar-mutation', from: [486, 493], to: [430, 465] }
+  { id: 'mutation-sonar', from: [444, 441], to: [500, 469] }, { id: 'sonar-mutation', from: [506, 503], to: [456, 478] }
 ]
 // After every job the code is different, and rules a person approved count from then on, so Scout looks again.
 const LOOP = [[1365, 540], [1365, 764], [110, 764], [110, 652]]

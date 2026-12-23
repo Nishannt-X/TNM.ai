@@ -144,7 +144,9 @@ function readSlice(path, limit, fromEnd = false) {
 }
 
 const object = value => !!value && typeof value === 'object' && !Array.isArray(value)
-const clip = (value, size) => typeof value === 'string' ? value.slice(0, size) : null
+// Sentences that are too long end at a whole word with an ellipsis; short fields are simply cut.
+const sentence = (value, size) => value.slice(0, size - 1).replace(/\s+\S*$/, '') + '…'
+const clip = (value, size) => typeof value !== 'string' ? null : size >= 100 && value.length > size ? sentence(value, size) : value.slice(0, size)
 const number = value => Number.isFinite(value) ? value : 0
 const whole = value => Number.isSafeInteger(value) ? value : null
 const instant = value => typeof value === 'string' && value.length <= 40 && Number.isFinite(Date.parse(value)) ? value : null

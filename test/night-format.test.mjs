@@ -283,7 +283,7 @@ test('morning verdict is one honest paragraph', () => {
     'The crew has accepted 5 changes in 4.2 hours and sent back 4. It found 3 bugs and fixed 2. Tests went from 10 to 31. Nothing is merged until you merge the draft PR.')
   assert.equal(morningVerdict(finishedCrew(), NOW),
     'The crew accepted 2 changes in 6.0 hours and sent back 1. It found 2 bugs and fixed 2. Tests went from 10 to 31. Nothing is merged until you merge the draft PR.')
-  assert.equal(morningVerdict(emptyCrew(), T0 + 10 * 60000), 'The crew has not accepted any changes yet. Nothing has been merged.')
+  assert.equal(morningVerdict(emptyCrew(), T0 + 4 * 60000), 'The crew has not accepted any changes yet. Nothing has been merged.')
   assert.equal(morningVerdict(emptyCrew({ ended: T0 + 2 * HOUR }), T0 + 3 * HOUR), 'The crew did not accept any changes in 2.0 hours. Nothing has been merged.')
   assert.match(morningVerdict(runningCrew({ lastHeartbeat: iso(10) }), NOW), /^The shift stopped early\. The crew has accepted 5 changes in 0\.2 hours/)
   assert.equal(morningVerdict(runningCrew({ jobs: runningCrew().jobs.slice(0, 1), bugs: [] }), NOW).includes('found'), false)
