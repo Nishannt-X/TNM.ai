@@ -116,7 +116,7 @@ A chip at the top of every page says what is running, or that nothing is.
 
 ## The app the agents work on
 
-`shop/` is **Corner Shop, a sample app** made for this project. A person wrote [the spec](shop/SPEC.md) and the backlog. Tirion wrote the first draft in one short session. **No bugs were added to it on purpose.** The only planted bugs are temporary ones, in throwaway copies, used to test the tests.
+**Corner Shop is a sample app** made for this project. It lives on the [`feat/shop-draft`](https://github.com/Nishannt-X/TNM.ai/tree/feat/shop-draft/shop) branch, and each night branch starts from there. A person wrote [the spec](https://github.com/Nishannt-X/TNM.ai/blob/feat/shop-draft/shop/SPEC.md) and the backlog. Tirion wrote the first draft in one short session. **No bugs were added to it on purpose.** The only planted bugs are temporary ones, in throwaway copies, used to test the tests.
 
 ## Run it
 
@@ -125,7 +125,7 @@ You need Node 24, Git, the GitHub CLI signed in, and [Tirion](https://www.tirion
 ```sh
 npm ci --ignore-scripts
 npm run web                                    # the console, http://127.0.0.1:4173 (only on your machine)
-caffeinate -dimsu scripts/night-crew.sh tonight --hours 6
+caffeinate -dimsu scripts/night-crew.sh tonight --base origin/feat/shop-draft --hours 6
 ```
 
 Keep the lid open and the charger in.
