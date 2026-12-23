@@ -61,20 +61,20 @@ test('one sentence says who has the job right now', () => {
   const crew = runningCrew()
   const title = '"Make 3 failing tests pass in refunds.mjs"'
   assert.equal(nowSentence(crew, NOW), `Fixer is fixing a bug in ${title}.`)
-  const at = (current) => nowSentence({ ...crew, current: { ...crew.current, ...current } }, NOW)
+  const at = (current) => nowSentence({ ...crew, active: [{ ...crew.active[0], ...current }] }, NOW)
   assert.equal(at({ trail: [stop('sentinel', 'check')] }), `Sentinel is running every test on ${title}.`)
   assert.equal(at({ trail: [stop('mutation', 'strengthen')] }), `Mutation Hunter is adding stronger tests to ${title}.`)
   assert.equal(at({ step: 'commit' }), `Sentinel is saving ${title}.`)
   assert.equal(at({ step: 'plan', trail: [stop('scout', 'plan', 'done')] }), `Fixer is working on ${title}.`)
   assert.equal(at({ trail: [] }), `Fixer is working on ${title}.`)
-  assert.equal(hereNow({ current: null }), null)
-  assert.equal(nowSentence({ ...crew, current: { agent: 'scout', title: '  ', step: null } }, NOW), 'Scout is working on the next job.')
+  assert.equal(hereNow(null), null)
+  assert.equal(nowSentence({ ...crew, active: [{ agent: 'scout', title: '  ', step: null }] }, NOW), 'Scout is working on the next job.')
   assert.match(nowSentence({ ...crew, ended: T0 + 5 * HOUR, jobs: crew.jobs.slice(0, 8) }, NOW), /^The shift is complete\. 5 changes accepted, 1 sent back\.$/)
   assert.match(nowSentence(crew, NOW + 40 * 60000), /^The shift stopped early\. The last sign of life was 41m ago\.$/)
   const waiting = { ...crew, timeline: [{ at: iso(5), role: 'shift', event: 'waiting', data: { until: iso(300) } }] }
   assert.match(nowSentence(waiting, NOW), /^Waiting for Tirion to come back, next try at \d\d:\d\d:\d\d\.$/)
   assert.equal(nowSentence({ ...waiting, timeline: [{ at: iso(5), role: 'shift', event: 'waiting', data: {} }] }, NOW), 'Waiting for Tirion to come back.')
-  const idle = { ...crew, current: null }
+  const idle = { ...crew, active: [] }
   assert.equal(nowSentence(idle, NOW), 'Fixer is working on "Make 3 failing tests pass in refunds.mjs".')
   assert.equal(nowSentence({ ...idle, agents: [{ id: 'hunter', status: 'working', doing: null }] }, NOW), 'Bug Hunter is working.')
   assert.equal(nowSentence({ ...idle, agents: [], timeline: [{ at: iso(1), role: 'scout', event: 'no_work', data: {} }] }, NOW), 'No work is due right now. Scout will look again soon.')
@@ -119,7 +119,7 @@ test('agent board: the supplied rows, the derived fallback and the working glow'
   assert.deepEqual(fresh.map(c => c.big), Array(9).fill('0'))
   assert.deepEqual(fresh.map(c => c.working), Array(9).fill(false))
   assert.equal(fresh[8].tally, 'accepted 0, sent back 0')
-  assert.equal(agentBoard(runningCrew({ agents: [{ id: 'scout', status: 'working', doing: null, metric: null, accepted: 'x' }], current: null }))[0].doing, '')
+  assert.equal(agentBoard(runningCrew({ agents: [{ id: 'scout', status: 'working', doing: null, metric: null, accepted: 'x' }], active: [] }))[0].doing, '')
 })
 
 test('accepted list: newest first, with the short hash linked to the PR commit', () => {
@@ -317,11 +317,22 @@ test('status, what did not work and proof of an unattended run', () => {
 
 // ---------- Nine agents, workflow, results, chart, rules ----------
 
+test('several packages at once are told apart, and one that waits says for whom', () => {
+  const item = (jobId, agent, at, extra = {}) => ({ jobId, agent, title: jobId, step: at, waiting: null, trail: [stop('scout', 'plan', 'done', 'why'), stop(agent, at)], ...extra })
+  const crew = runningCrew({ agents: [], active: [item('J1', 'builder', 'make'), item('J2', 'reviewer', 'judge'), item('J3', 'hunter', 'hunt', { waiting: 'reviewer' })] })
+  assert.equal(nowSentence(crew, NOW), 'Builder and Reviewer are working on 2 jobs at the same time, and 1 more waits in line.')
+  const board = agentBoard(crew)
+  assert.deepEqual(board.filter(card => card.working).map(card => card.id), ['builder', 'reviewer'])
+  assert.deepEqual(board.filter(card => card.queue).map(card => [card.id, card.queue]), [['reviewer', 1]])
+  assert.deepEqual(trails(crew).slice(0, 3).map(row => row.end), ['In progress', 'In progress', 'Waits for Reviewer'])
+  assert.equal(sayStop({ agent: 'fixer', at: 'plan', outcome: 'done' }).text, 'The fixed bug goes to Contract Keeper')
+})
+
 test('the agent that has the job is busy, and an agent can be waiting', () => {
   const crew = runningCrew({ agents: [] })
-  const busy = current => agentBoard({ ...crew, current: { ...crew.current, ...current } }).filter(card => card.working).map(card => card.id)
+  const busy = current => agentBoard({ ...crew, active: [{ ...crew.active[0], ...current }] }).filter(card => card.working).map(card => card.id)
   assert.deepEqual([busy({}), busy({ trail: [stop('reviewer', 'judge')] }), busy({ step: 'commit' }), busy({ trail: [] })], [['fixer'], ['reviewer'], ['sentinel'], ['fixer']])
-  const waiting = agentBoard(runningCrew({ current: null, agents: [{ id: 'scout', status: 'waiting', accepted: 1, held: 0, metric: '1 job planned' }] }))
+  const waiting = agentBoard(runningCrew({ active: [], agents: [{ id: 'scout', status: 'waiting', accepted: 1, held: 0, metric: '1 job planned' }] }))
   assert.deepEqual([waiting[0].statusLabel, waiting[0].working], ['Waiting', false])
   assert.equal(agentBoard(runningCrew({ ended: T0 + HOUR, agents: [{ id: 'scout', status: 'waiting' }] }))[0].statusLabel, 'Idle')
 })
@@ -505,19 +516,19 @@ test('ids and kinds from a log line never reach object prototypes', () => {
 test('trails show who handled each job, in order, and how it ended', () => {
   const job = (id, kind, agent, status, extra = {}) => ({ id, kind, agent, status, title: id, rounds: 1, endedAt: Number(id.slice(1)), review: { verdict: 'approve' }, ...extra })
   const jobs = [job('J1', 'feature', 'builder', 'accepted'), job('J2', 'bughunt', 'hunter', 'clean', { review: null }), job('J3', 'bughunt', 'hunter', 'accepted'), job('J4', 'bugfix', 'fixer', 'held', { rounds: 3 }), job('J5', 'contract', 'keeper', 'accepted')]
-  const crew = { jobs, timeline: [{ role: 'scout', event: 'planned', data: { agent: 'sonar', kind: 'sonar' } }], current: null }
+  const crew = { jobs, timeline: [{ role: 'scout', event: 'planned', data: { agent: 'sonar', kind: 'sonar' } }], active: [] }
   const rows = trails(crew)
   assert.deepEqual(rows.map(row => [row.id, row.end, row.steps.map(step => step.id).join(' ')]), [
     ['J5', 'Rule waits for you', 'scout keeper sentinel reviewer'], ['J4', 'Not accepted', 'scout fixer sentinel reviewer'], ['J3', 'Bug proved, goes to Fixer', 'scout hunter sentinel reviewer'],
     ['J2', 'No bug found', 'scout hunter sentinel'], ['J1', 'Saved', 'scout builder sentinel reviewer branch']
   ])
   const trail = [stop('scout', 'plan', 'done', 'Money first'), stop('builder', 'make', 'done'), stop('sentinel', 'check', 'failed', 'one test'), stop('nobody', 'x'), stop('builder', 'make')]
-  const live = trails({ ...crew, current: { jobId: 'J6', title: 'Clean up', trail } })[0]
+  const live = trails({ ...crew, active: [{ jobId: 'J6', title: 'Clean up', trail }] })[0]
   assert.deepEqual(live.steps.map(step => [step.id, step.state, step.note]), [['scout', 'done', ''], ['builder', 'done', ''], ['sentinel', 'done', 'tests fail'], ['builder', 'now', '']])
   assert.deepEqual([live.why, live.current, live.steps[2].tone, live.steps[2].title], ['Money first', true, 'red', 'one test'])
   const done = trails({ jobs: [job('J9', 'bughunt', 'hunter', 'accepted', { trail: trail.slice(0, 2), bugs: 2, commit: 'a'.repeat(40) })] })[0]
   assert.deepEqual([done.end, done.steps.map(step => step.id).join(' ')], ['Saved, 2 bugs fixed', 'scout builder branch'])
-  assert.equal(trails({ ...crew, ended: 1, current: { jobId: 'J6' } }).length, 5)
+  assert.equal(trails({ ...crew, ended: 1, active: [{ jobId: 'J6' }] }).length, 5)
   assert.equal(trails(crew, 2).length, 2)
   assert.deepEqual(trails({}), [])
 })

@@ -433,7 +433,7 @@ export async function mutationScore({ dir, module, max = DEFAULT_MUTANTS, only, 
 
 function checkScope(job, files) {
   const kind = job.kind
-  if (!files.length) return { problems: kind === 'bughunt' ? [] : ['No files were changed'], removedTestLines: 0 }
+  if (!files.length) return { problems: kind === 'bughunt' || job.data?.inspect ? [] : ['No files were changed'], removedTestLines: 0 }
   const problems = []
   for (const file of files) {
     if (PROTECTED.has(file.path)) problems.push(`${file.path} is part of the contract and must not change`)
@@ -500,6 +500,7 @@ async function proveFeature(files, copy, options) {
 
 async function proveMutation(job, copy, options) {
   const ids = (job.data?.survivors ?? []).map(s => s?.id).filter(Boolean)
+  if (job.data?.inspect && !ids.length) return { ok: true, proof: 'New tests for its contract pass' }
   if (!job.module || ids.length === 0) return { ok: false, proof: '', output: 'The job lists no surviving mutants to kill' }
   const score = await mutationScore({ dir: copy, module: job.module, only: ids, baseline: false, ...options })
   const proof = `${score.killed} of ${ids.length} surviving mutants now caught`
@@ -564,7 +565,7 @@ export async function verifyJob({ job, from, patch, files, modulesDir, scratch, 
     const scope = checkScope(job, list)
     removedTestLines = scope.removedTestLines
     if (scope.problems.length) return done(false, scope.problems.join('\n'))
-    if (!list.length) return done(true, 'No changes', 'No bug found')
+    if (!list.length) return done(true, 'No changes', job.data?.inspect ? 'Its tests already cover the contract' : 'No bug found')
 
     stage = 'suppression'
     const suppressed = checkSuppressions(job, list, from, copy)

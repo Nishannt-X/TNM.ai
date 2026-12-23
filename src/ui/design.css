@@ -165,6 +165,7 @@ a.commit:hover{color:var(--ink);text-decoration:underline}
 .branchTile .change .faceLeft{fill:color-mix(in srgb,var(--good) 52%,#000)}
 .branchTile .change .faceRight{fill:color-mix(in srgb,var(--good) 72%,#000)}
 .parcel{offset-rotate:0deg;animation:travel 2.6s cubic-bezier(.45,.05,.4,1) infinite;pointer-events:none}
+.inLine .faceTop{fill:#ffe2ab}.inLine .faceLeft{fill:#b77a21}.inLine .faceRight{fill:#dd9d3c}
 .parcel .faceTop{fill:#ffe2ab}.parcel .faceLeft{fill:#b77a21}.parcel .faceRight{fill:#dd9d3c}
 @keyframes chase{0%,100%{opacity:.25}45%{opacity:1}}
 @keyframes breathe{50%{transform:translateY(-3px)}}

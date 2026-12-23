@@ -14,21 +14,22 @@ const DONE = ['accepted', 'clean']
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`
 
 export function agentRows(state) {
-  const { jobs, current, counts, bugs } = state
+  const { jobs, active = [], counts, bugs } = state
   return AGENTS.map(agent => {
     const mine = jobs.filter(job => job.agent === agent.id)
+    const here = state.thinking && agent.id === 'scout' ? { title: 'the next job' } : active.find(item => activeAgent(item) === agent.id)
     const accepted = mine.filter(job => DONE.includes(job.status)).length
     const row = {
       ...agent, tried: mine.length, accepted, held: mine.filter(job => job.status === 'held').length,
-      status: activeAgent(current) === agent.id ? 'working' : 'idle', doing: activeAgent(current) === agent.id ? current.title : null
+      status: here ? 'working' : 'idle', doing: here?.title ?? null, queue: active.filter(item => item.waiting === agent.id).length
     }
     return { ...row, ...metricFor(agent.id, { mine, accepted, counts, bugs, jobs }) }
   })
 }
 
-// The job moves from agent to agent, so the one at work is whoever has it now.
+// A job moves from agent to agent, so the one at work is whoever has it now. While it waits in line, nobody has it.
 export function activeAgent(current) {
-  if (!current) return null
+  if (!current || current.waiting) return null
   if (/commit|metrics/.test(current.step ?? '')) return 'sentinel'
   const here = current.trail?.at(-1)
   if (here?.outcome === null) return here.agent

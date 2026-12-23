@@ -49,16 +49,18 @@ export function sceneAt(run, moments, index) {
   const moment = moments[index]
   const past = moments.slice(0, index + 1)
   const stops = past.filter(item => item.kind === 'stop')
-  const working = moment?.kind === 'stop' ? moment.agent : null
+  // Others may have been at work at that same moment, in their own packages.
+  const busy = new Set(moment ? moments.filter(item => item.kind === 'stop' && item.t >= moment.t && item.t - item.ms < moment.t).map(item => item.agent) : [])
+  if (moment?.kind === 'stop') busy.add(moment.agent)
   const rules = new Map()
   for (const item of past) if (item.kind === 'rule') rules.set(item.title, item.outcome === 'enforced' ? 'approved' : item.outcome)
   const agents = NIGHT_AGENTS.map(({ id }) => {
     const visits = stops.filter(stop => stop.agent === id).length
-    return { id, status: id === working ? 'working' : 'idle', accepted: visits, held: 0, metric: plural(visits, 'stop') }
+    return { id, status: busy.has(id) ? 'working' : 'idle', accepted: visits, held: 0, metric: plural(visits, 'stop') }
   })
   const saved = past.filter((item, i) => item.kind === 'end' && (item.outcome === 'draft' || (item.outcome === 'accepted' && !past.slice(0, i).some(other => other.job === item.job && other.agent === 'keeper'))))
   return {
-    id: run.id, version: 2, ended: null, agents, route: moment ? routeOf(moments, index) : null, current: working ? { title: moment.title } : null,
+    id: run.id, version: 2, ended: null, agents, routes: [moment ? routeOf(moments, index) : null].filter(Boolean), active: moment?.kind === 'stop' ? [{ title: moment.title }] : [],
     jobs: saved.map(item => ({ id: item.job, status: 'accepted', kind: 'feature' })), contracts: [...rules].map(([title, status]) => ({ title, status }))
   }
 }

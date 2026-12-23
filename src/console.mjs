@@ -290,6 +290,14 @@ function nightTrail(trail) {
     .map(stop => ({ agent: stop.agent, at: clip(stop.at, 20), outcome: clip(stop.outcome, 20), note: clip(stop.note, 240), start: whole(stop.start), end: whole(stop.end) }))
 }
 
+// A package that is on its way right now. Runs from before the lanes had one at a time, called current.
+function nightActive(item) {
+  return {
+    jobId: clip(item.jobId, 80), agent: agentOf(item.agent), title: clip(item.title, 120), step: clip(item.step, 20), since: whole(item.since),
+    waiting: agentOf(item.waiting), trail: nightTrail(item.trail)
+  }
+}
+
 function nightJob(job) {
   if (!object(job) || !validId(job.id)) return null
   const review = object(job.review) && typeof job.review.verdict === 'string'
@@ -361,7 +369,7 @@ function nightMetrics(value) {
 
 function nightSnapshot(crew, id, dir, registry) {
   const stats = object(crew.stats) ? crew.stats : {}
-  const current = object(crew.current) ? crew.current : null
+  const active = (Array.isArray(crew.active) ? crew.active : [crew.current]).filter(object).slice(0, 8).map(nightActive)
   const tail = nightTail(readSlice(join(dir, 'night-shift.jsonl'), 256 * 1024, true)?.text)
   const report = readSlice(join(dir, 'morning-report.md'), 32 * 1024)
   const digest = readSlice(join(dir, 'morning-digest.txt'), 4096)
@@ -384,7 +392,7 @@ function nightSnapshot(crew, id, dir, registry) {
     branch: clip(crew.branch, 80),
     pr: url ? { number: whole(crew.pr.number), url } : null,
     headSha: commitOf(crew.headSha),
-    current: current ? { jobId: clip(current.jobId, 80), agent: agentOf(current.agent), title: clip(current.title, 120), step: clip(current.step, 20), since: whole(current.since), trail: nightTrail(current.trail) } : null,
+    active,
     agents,
     before: nightMetrics(crew.before),
     now: nightMetrics(crew.now),

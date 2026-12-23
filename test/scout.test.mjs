@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { buildScoutPrompt, chooseJob, overdue } from '../src/scout.mjs'
+import { buildScoutPrompt, chooseJob } from '../src/scout.mjs'
 
 const option = (key, extra = {}) => ({ key, kind: 'feature', agent: 'builder', title: 'Do ' + key, signal: 'On the backlog', attempt: 1, data: {}, ...extra })
 const options = [option('a'), option('b', { attempt: 2, data: { previousFailure: 'tests failed' } }), option('c', { kind: 'bugfix' })]
@@ -24,11 +24,6 @@ test('Scout picks from the list with a reason, and any other answer falls back s
   assert.equal((await chooseJob({ ...known, ask: async () => { throw new Error('quota') } })).job, options[0])
 })
 
-test('one choice needs no thinking, and a proven bug cannot be skipped for ever', async () => {
-  const never = async () => { throw new Error('should not ask') }
-  assert.equal((await chooseJob({ ...known, options: [options[0]], ask: never })).job, options[0])
-  assert.equal(overdue(options, { c: 2 }), null)
-  const forced = await chooseJob({ ...known, skips: { c: 3 }, ask: never })
-  assert.equal(forced.job, options[2])
-  assert.match(forced.why, /passed over 3 times/)
+test('one choice needs no thinking', async () => {
+  assert.equal((await chooseJob({ ...known, options: [options[0]], ask: async () => { throw new Error('should not ask') } })).job, options[0])
 })

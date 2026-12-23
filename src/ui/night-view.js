@@ -125,7 +125,7 @@ function trailList(doc, crew) {
       h(doc, 'span', { class: 'trailName' }, name, note ? h(doc, 'small', { class: tone, text: note }) : null), h(doc, 'span', { class: 'srOnly', text: ', ' + STEP_STATE[state] }))
   }
   return h(doc, 'div', { class: 'trails' },
-    h(doc, 'div', { class: 'trailsHead' }, h(doc, 'h3', { text: 'The way each job went' }), crew.jobs?.length || crew.current ? h(doc, 'a', { class: 'button', href: '#replay/' + crew.id, text: 'Replay this run' }) : null),
+    h(doc, 'div', { class: 'trailsHead' }, h(doc, 'h3', { text: 'The way each job went' }), crew.jobs?.length || crew.active?.length ? h(doc, 'a', { class: 'button', href: '#replay/' + crew.id, text: 'Replay this run' }) : null),
     rows.length ? h(doc, 'ol', { class: 'trailRows' }, rows.map(row => h(doc, 'li', { class: 'trail' + (row.current ? ' is-current' : ''), 'data-job': row.id },
       h(doc, 'div', { class: 'trailTitle' }, h(doc, 'strong', { text: row.title }), row.why ? h(doc, 'small', {}, h(doc, 'b', { text: 'Why now: ' }), row.why) : null),
       h(doc, 'ol', { class: 'trailSteps' }, row.steps.map(step)),

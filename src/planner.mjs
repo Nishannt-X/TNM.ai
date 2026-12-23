@@ -1,17 +1,19 @@
 // What could be done next. Pure functions: given what is known about the target app, list every job that makes sense
-// right now, each with the signal that created it. Scout then chooses (src/scout.mjs). The order here is only the
-// fallback for when Scout cannot answer: what is broken, then the rule for a bug that was just fixed, then the kinds of
-// work take turns.
+// right now, each with the signal that created it. Scout chooses among work for the three makers only (src/scout.mjs):
+// a feature for Builder, SonarQube findings for Sonar Fixer, or a weak or unchecked module for Mutation Hunter. So nothing
+// reaches the check room without passing the make room. What the check room confirms (a repair, or a rule against a fixed
+// bug) follows by itself.
 export const MAX_TRIES = 2
 export const GOOD_SCORE = 0.9
-const AGENT = { feature: 'builder', bughunt: 'hunter', bugfix: 'fixer', sonar: 'sonar', tests: 'mutation', contract: 'keeper' }
+const AGENT = { feature: 'builder', bugfix: 'fixer', sonar: 'sonar', tests: 'mutation', contract: 'keeper' }
 const PER_KIND = 3
-const TURNS = ['feature', 'bughunt', 'sonar', 'tests']
+const TURNS = ['feature', 'sonar', 'tests']
+export const MAKERS = { feature: 'builder', sonar: 'sonar', tests: 'mutation' }
 const MAX_FINDINGS = 6
 const SEVERITY = ['BLOCKER', 'CRITICAL', 'MAJOR', 'MINOR', 'INFO']
 
 const triesOf = (history, key) => history.filter(job => job.key === key).length
-const settled = (history, key) => history.some(job => job.key === key && ['accepted', 'clean'].includes(job.status))
+const settled = (history, key) => history.some(job => job.key === key && ['accepted', 'clean', 'active'].includes(job.status))
 const lastReason = (history, key) => history.findLast(job => job.key === key)?.reason ?? ''
 const open = (history, key) => !settled(history, key) && triesOf(history, key) < MAX_TRIES
 
@@ -36,15 +38,6 @@ function bugfix({ history, bugs }) {
 // A feature's acceptance criteria are its contract, just like the spec is for the first modules.
 const criteriaOf = (backlog, module) => backlog.find(item => item.module === module)?.criteria ?? []
 
-function noticed({ history, bugs, hashes, backlog }) {
-  return bugs.filter(b => b.status === 'noticed' && hashes[b.module] && open(history, 'check:' + b.id)).map(bug => make(history, 'bughunt', 'check:' + bug.id, {
-    title: `Check a suspected bug in ${short(bug.module)}`, module: bug.module, files: [bug.module], criteria: criteriaOf(backlog, bug.module),
-    goal: `${bug.foundBy} suspects a bug in ${bug.module}. Find out whether it is real.`,
-    signal: `${bug.foundBy} noticed it: ${bug.title}`,
-    data: { bugId: bug.id, suspicion: { title: bug.title, module: bug.module, expected: bug.expected, actual: bug.actual } }
-  }))
-}
-
 function contract({ history, bugs }) {
   return bugs.filter(b => b.status === 'fixed' && b.unfixedDir && !b.contractId && open(history, 'contract:' + b.id)).map(bug => make(history, 'contract', 'contract:' + bug.id, {
     title: `Draft a rule against: ${bug.title}`, module: bug.module, files: [bug.module], signal: 'This bug was just fixed and could come back',
@@ -60,19 +53,6 @@ function feature({ history, backlog }) {
   }))
 }
 
-// A module that a job already carried through the check room is not inspected again until it changes.
-function bughunt({ history, hashes, backlog, checked }) {
-  return Object.keys(hashes).sort((a, b) => a.localeCompare(b)).map(m => [m, `hunt:${m}:${hashes[m]}`])
-    .filter(([module, key]) => checked[module] !== hashes[module] && open(history, key))
-    .sort((a, b) => huntsOf(history, a[0]) - huntsOf(history, b[0]))
-    .map(([module, key]) => make(history, 'bughunt', key, {
-      title: `Hunt for bugs in ${short(module)}`, module, files: [module], criteria: criteriaOf(backlog, module),
-      signal: huntsOf(history, module) ? 'It changed since it was last checked' : 'Nobody has checked it against its contract yet',
-      goal: `Compare ${module} with its contract and report any real deviation.`
-    }))
-}
-
-const huntsOf = (history, module) => history.filter(job => job.kind === 'bughunt' && job.module === module).length
 const short = path => path.replace(/^shop\//, '')
 
 function sonar({ history, sonarIssues, sonarFresh, hashes }) {
@@ -95,31 +75,51 @@ function sonar({ history, sonarIssues, sonarFresh, hashes }) {
   }))
 }
 
-function tests({ history, scores, hashes }) {
-  const keyOf = module => `tests:${module}:${hashes[module]}:${scores[module].score}`
-  return Object.entries(scores)
-    .filter(([module, s]) => hashes[module] && s.survivors.length && s.score < GOOD_SCORE && open(history, keyOf(module)))
-    .sort((a, b) => a[1].score - b[1].score || a[0].localeCompare(b[0]))
-    .map(([module, score]) => make(history, 'tests', keyOf(module), {
-      title: `Strengthen the tests of ${short(module)}`, module, files: [module],
-      goal: `The tests of ${module} miss ${score.survivors.length} planted bugs. Write tests that catch them.`,
-      signal: `Its tests miss ${score.survivors.length} of ${score.total} planted bugs`,
-      data: { survivors: score.survivors, killed: score.killed, total: score.total }
+// Mutation Hunter gets a module when its tests miss planted bugs, when a teammate suspects a bug in it, or when nobody has
+// carried it through the check room since it last changed. Bug Hunter then attacks the whole module.
+function tests({ history, scores, hashes, checked, bugs, backlog }) {
+  const jobs = Object.keys(hashes).map(module => {
+    const score = scores[module]
+    const weak = Boolean(score?.survivors.length) && score.score < GOOD_SCORE
+    const suspected = bugs.find(bug => bug.status === 'noticed' && bug.module === module)
+    if (!weak && !suspected && checked[module] === hashes[module]) return null
+    return { module, score, weak, suspected, rank: suspected ? -1 : score?.score ?? 1, key: ['tests', module, hashes[module], weak ? score.score : 'inspect', ...(suspected ? [suspected.id] : [])].join(':') }
+  })
+  return jobs.filter(job => job && open(history, job.key)).sort((a, b) => a.rank - b.rank || a.module.localeCompare(b.module))
+    .map(({ module, score, weak, suspected, key }) => make(history, 'tests', key, {
+      title: suspected ? `Test a suspected bug in ${short(module)}` : weak ? `Strengthen the tests of ${short(module)}` : `Test ${short(module)} against its spec`,
+      module, files: [module], criteria: criteriaOf(backlog, module),
+      goal: weak ? `The tests of ${module} miss ${score.survivors.length} planted bugs. Write tests that catch them.`
+        : `Compare the tests of ${module} with its contract, sentence by sentence, and write tests for what is not tested yet. If everything is covered, change nothing.`,
+      signal: suspected ? `${suspected.foundBy} noticed it: ${suspected.title}` : weak ? `Its tests miss ${score.survivors.length} of ${score.total} planted bugs` : 'Nobody has checked it against its contract yet',
+      data: {
+        ...(weak ? { survivors: score.survivors, killed: score.killed, total: score.total } : { inspect: true }),
+        ...(suspected ? { bugId: suspected.id, suspicion: { title: suspected.title, module, expected: suspected.expected, actual: suspected.actual } } : {})
+      }
     }))
 }
 
-const PLANS = { feature, bughunt, sonar, tests }
+const PLANS = { feature, sonar, tests }
 
-// Everything worth doing now, in fallback order. A few per kind are enough for Scout to choose from.
+// Everything worth doing now. A module that is already being changed by a package in the system is left alone until then.
 export function candidates(known) {
   const input = { backlog: [], history: [], sonarIssues: [], sonarFresh: false, scores: {}, hashes: {}, bugs: [], checked: {}, ...known }
+  const busy = new Set(input.history.filter(job => job.status === 'active' && job.kind !== 'contract').map(job => job.module))
   const tried = kind => input.history.filter(job => job.kind === kind).length
-  const turns = TURNS.toSorted((a, b) => tried(a) - tried(b)).flatMap(kind => PLANS[kind](input).slice(0, PER_KIND))
-  return [...bugfix(input), ...contract(input), ...noticed(input), ...turns]
+  const free = jobs => jobs.filter(job => !busy.has(job.module))
+  const turns = TURNS.toSorted((a, b) => tried(a) - tried(b)).flatMap(kind => free(PLANS[kind](input)).slice(0, PER_KIND))
+  return [...free(bugfix(input)), ...contract(input), ...turns]
 }
 
 export const nextJob = known => candidates(known)[0] ?? null
 
-// Work that follows by itself from what just happened: repair what breaks an approved rule, and draft the rule for a bug
-// that was just fixed. There is nothing to choose, so it starts at once.
-export const followUp = options => options.find(job => job.kind === 'contract' || (job.kind === 'bugfix' && job.data.testFile)) ?? null
+// A repair or a rule follows from what the check room just confirmed. There is nothing to choose, so it starts at once.
+export const followUp = options => options.find(job => !MAKERS[job.kind]) ?? null
+
+// What Scout may choose from: work for a maker who is free. A maker with nothing in the system goes before one that already
+// has a package on its way, so all three stay busy whenever there is work for them.
+export function forMakers(options, { busy = [], onTheWay = [] } = {}) {
+  const ready = options.filter(job => MAKERS[job.kind] && !busy.includes(job.agent))
+  const idle = ready.filter(job => !onTheWay.includes(job.agent))
+  return idle.length ? idle : ready
+}

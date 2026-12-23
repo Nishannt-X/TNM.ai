@@ -1,9 +1,10 @@
 // The strong crew: agents with real tools build, break, fix and test a target app all night on their own branch.
 //
-//   node src/night-crew.mjs RUN_NAME [--base REF] [--hours 6] [--pace-ms 0] [--heartbeat-ms 60000] [--no-push]
+//   node src/night-crew.mjs RUN_NAME [--base REF] [--hours 6] [--pace-ms 0] [--lanes 3] [--heartbeat-ms 60000] [--no-push]
 //
-// One job at a time: Scout chooses it, src/package.mjs carries it through the make room, the check room and repair, and
-// accepted work is committed and pushed to night/RUN_NAME. A bug that was fixed on the way becomes a rule for a person to
+// Several packages move through the crew at once (--lanes). Scout hands work to a maker who is free, src/package.mjs carries
+// it through the make room, the check room and repair, and every agent handles one package at a time while others wait in
+// line. Accepted work is saved one package after the other and pushed to night/RUN_NAME. A bug that was fixed on the way becomes a rule for a person to
 // approve, and every later job must pass the approved rules. main is never touched. Re-running the command resumes.
 import { createHash } from 'node:crypto'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
@@ -13,7 +14,7 @@ import { mutationScore, provesFix, runNode, runShopSuite, verifyJob, weakestModu
 import { openContracts } from './contracts.mjs'
 import { activeAgent, agentRows, renderNightDigest, renderNightReport } from './night-report.mjs'
 import { runPackage } from './package.mjs'
-import { candidates, followUp } from './planner.mjs'
+import { MAKERS, candidates, followUp, forMakers } from './planner.mjs'
 import { chooseJob } from './scout.mjs'
 import { ciStatus, ensureDraft, sonarStatus } from './remote.mjs'
 import { makeNewFilePatch, parseLcov, summarizeCoverage } from './testgap.mjs'
@@ -28,7 +29,7 @@ const WAITING = new Set(['quota', 'rate_limit'])
 const TEST_FILE = /^shop-[\w-]+\.test\.mjs$/
 
 export function parseArgs(argv) {
-  const opts = { name: argv[0], base: 'origin/main', hours: 6, paceMs: 0, heartbeatMs: 60000, push: true, repo: 'Nishannt-X/TNM.ai', project: 'Nishannt-X_TNM.ai' }
+  const opts = { name: argv[0], base: 'origin/main', hours: 6, paceMs: 0, lanes: 3, heartbeatMs: 60000, push: true, repo: 'Nishannt-X/TNM.ai', project: 'Nishannt-X_TNM.ai' }
   if (!/^[\w-]{1,60}$/.test(opts.name ?? '')) throw new Error('Usage: node src/night-crew.mjs RUN_NAME [--base REF] [--hours 6] [--pace-ms 0] [--heartbeat-ms 60000] [--no-push]')
   for (let i = 1; i < argv.length; i++) {
     const flag = argv[i]
@@ -36,10 +37,11 @@ export function parseArgs(argv) {
     else if (flag === '--base') opts.base = argv[++i]
     else if (flag === '--hours') opts.hours = Number(argv[++i])
     else if (flag === '--pace-ms') opts.paceMs = Number(argv[++i])
+    else if (flag === '--lanes') opts.lanes = Number(argv[++i])
     else if (flag === '--heartbeat-ms') opts.heartbeatMs = Number(argv[++i])
     else throw new Error('Unknown flag ' + flag)
   }
-  if (!/^[\w][\w./-]{0,100}$/.test(opts.base ?? '') || !(opts.hours > 0) || !(opts.paceMs >= 0) || !(opts.heartbeatMs >= 100)) throw new Error('Invalid flags')
+  if (!/^[\w][\w./-]{0,100}$/.test(opts.base ?? '') || !(opts.hours > 0) || !(opts.paceMs >= 0) || !(opts.heartbeatMs >= 100) || !(Number.isInteger(opts.lanes) && opts.lanes >= 1 && opts.lanes <= 5)) throw new Error('Invalid flags')
   return opts
 }
 
@@ -92,17 +94,19 @@ export async function runNight(argv, overrides = {}) {
   const modulesDir = join(deps.repoDir, 'node_modules')
   const file = name => join(dir, name)
   mkdirSync(dir, { recursive: true })
-  const config = { base: opts.base, hours: opts.hours, paceMs: opts.paceMs, push: opts.push }
+  const config = { base: opts.base, hours: opts.hours, paceMs: opts.paceMs, lanes: opts.lanes, push: opts.push }
   const prior = existsSync(file('shift.json')) ? JSON.parse(readFileSync(file('shift.json'), 'utf8')) : null
   if (prior && JSON.stringify(prior.config) !== JSON.stringify(config)) throw new Error('Run settings changed; use a fresh run name')
   if (prior?.ended) return prior
   const state = prior ?? {
     config, version: 2, name: opts.name, target: 'Corner Shop', branch, started: Date.now(), ended: null, cycle: 0, boots: 0, pr: null, headSha: null, pushedSha: null,
-    current: null, jobs: [], bugs: [], checked: {}, skips: {}, scores: {}, before: null, now: null, ci: null, sonar: null, lastStart: 0, localOnly: null,
+    active: [], jobs: [], bugs: [], checked: {}, scores: {}, before: null, now: null, ci: null, sonar: null, lastStart: 0, localOnly: null,
     counts: { planned: 0, reviews: 0, approvals: 0, checks: 0, tested: 0, commits: 0, reverts: 0 },
     stats: { tirionCalls: 0, inputTokens: 0, outputTokens: 0, costUsd: 0, waits: 0, waitedMin: 0, restarts: 0, omegaCheckpoints: 0, omegaResumes: 0, heartbeats: 0 }
   }
   state.boots++
+  state.thinking = false
+  for (const item of state.active) item.waiting = null
   const deadline = state.started + opts.hours * 3600000
   const persist = () => save(file('shift.json'), JSON.stringify(state))
 
@@ -116,12 +120,12 @@ export async function runNight(argv, overrides = {}) {
   function outputs() {
     persist()
     const mine = contracts.all().filter(contract => contract.run === opts.name || contract.commits[opts.name])
-    const { config: _config, scores: _scores, pushed: _pushed, skips: _skips, checked: _checked, lastStart: _lastStart, ...shown } = state
+    const { config: _config, scores: _scores, pushed: _pushed, checked: _checked, lastStart: _lastStart, ...shown } = state
     const jobs = state.jobs.map(({ patch: _patch, ...job }) => job)
     const bugs = state.bugs.map(({ patch: _patch, unfixedDir: _unfixed, ...bug }) => bug)
     save(file('crew.json'), JSON.stringify({
       ...shown, jobs, bugs, contracts: mine.map(({ testSource: _source, memoryId: _memory, ...contract }) => contract), deadline, agents: agentRows(state), router: routerStatus(), updated: Date.now(),
-      current: state.current && { jobId: state.current.job.id, agent: activeAgent(state.current), title: state.current.title, step: state.current.step, since: state.current.since, trail: state.current.trail ?? [] }
+      active: state.active.map(item => ({ jobId: item.job.id, agent: activeAgent(item), title: item.title, step: item.step, since: item.since, waiting: item.waiting ?? null, trail: item.trail }))
     }, null, 2))
     save(file('morning-report.md'), renderNightReport({ ...state, contracts: mine }))
     save(file('morning-digest.txt'), renderNightDigest({ ...state, contracts: mine }))
@@ -142,15 +146,15 @@ export async function runNight(argv, overrides = {}) {
     const lines = existsSync(file('night-shift.jsonl')) ? readFileSync(file('night-shift.jsonl'), 'utf8').trim().split('\n') : []
     const last = lines.length ? JSON.parse(lines.at(-1)) : null
     state.stats.restarts++
-    log('shift', 'resume', { boot: state.boots, gapMs: last ? Date.now() - Date.parse(last.at) : 0, job: state.current?.job.id ?? null, step: state.current?.step ?? null })
+    log('shift', 'resume', { boot: state.boots, gapMs: last ? Date.now() - Date.parse(last.at) : 0, jobs: state.active.map(item => item.job.id) })
   } else {
-    log('shift', 'start', { mode: 'crew', target: state.target, hours: opts.hours, branch, base: opts.base, paceMs: opts.paceMs })
+    log('shift', 'start', { mode: 'crew', target: state.target, hours: opts.hours, branch, base: opts.base, paceMs: opts.paceMs, lanes: opts.lanes })
   }
   persist()
 
   const heartbeat = setInterval(() => {
     state.stats.heartbeats++
-    log('shift', 'heartbeat', { job: state.current?.job?.id ?? null, step: state.current?.step ?? 'idle', remainingMin: Math.max(0, Math.round((deadline - Date.now()) / 60000)) })
+    log('shift', 'heartbeat', { jobs: state.active.map(item => item.job.id), waiting: state.active.filter(item => item.waiting).length, remainingMin: Math.max(0, Math.round((deadline - Date.now()) / 60000)) })
     try { outputs() } catch (error) { log('report', 'error', { message: message(error) }) }
   }, opts.heartbeatMs)
   if (deps.signals) {
@@ -162,17 +166,40 @@ export async function runNight(argv, overrides = {}) {
   const backlog = JSON.parse(readFileSync(join(integration.dir, 'shop/backlog.json'), 'utf8'))
   state.headSha = await integration.head()
 
-  const step = name => { if (state.current) { state.current.step = name; persist() } }
+  // A stop at half a save when the plug was pulled is undone; the job itself still knows what to do.
+  if (prior) await integration.clean?.()
+
+  const step = (item, name) => { item.step = name; persist() }
+
+  // Each agent is a station with one line of packages. First come, first served; nobody else has to stop for it.
+  const stations = new Map()
+  async function enter(item, agent) {
+    const line = stations.get(agent) ?? stations.set(agent, []).get(agent)
+    const leave = () => { line.shift(); line[0]?.() }
+    if (!line.length) { line.push(null); return leave }
+    item.waiting = agent
+    log(agent, 'queued', { job: item.job.id, title: item.title, ahead: line.length })
+    await new Promise(resolve => { line.push(() => resolve(null)); outputs() })
+    item.waiting = null
+    return leave
+  }
+
+  // The night branch is saved to by one package at a time.
+  let door = Promise.resolve()
+  function alone(work) {
+    const turn = door.then(work)
+    door = turn.then(() => {}, () => {})
+    return turn
+  }
 
   // Every stop of the job is written down when it starts and when it ends. The console draws and replays exactly this.
-  function jobLog(role, event, data = {}) {
+  const jobLog = current => (role, event, data = {}) => {
     if (role === 'omega') {
       if (event === 'resume') state.stats.omegaResumes++
       else state.stats.omegaCheckpoints++
-      if (event === 'resume') log(role, event, { job: state.current?.job.id })
+      if (event === 'resume') log(role, event, { job: current.job.id })
       return
     }
-    const { current } = state
     const about = { job: current.job.id, title: current.title }
     const open = current.trail.at(-1)?.outcome === null ? current.trail.pop() : null
     if (event.endsWith('_done')) {
@@ -181,12 +208,13 @@ export async function runNight(argv, overrides = {}) {
       if (at === 'judge') state.counts.reviews++
       if (at === 'judge' && data.outcome === 'approved') state.counts.approvals++
       if (at === 'check') state.counts.tested++
+      if (at === 'make' || at === 'strengthen') stir() // This maker is free for the next package.
       log(role, event, { ...about, outcome: data.outcome, notes: data.note, ...(data.count ? { count: data.count } : {}), ...(data.risk ? { risk: data.risk } : {}) })
     } else {
       current.trail.push({ agent: role, at: event, start: Date.now(), end: null, outcome: null, note: '' })
       log(role, event, { ...about, ...(data.round ? { round: data.round } : {}) })
     }
-    step(event.replace('_done', ''))
+    step(current, event.replace('_done', ''))
     outputs()
   }
 
@@ -260,7 +288,7 @@ export async function runNight(argv, overrides = {}) {
       title: draft.title || job.title, rule: draft.rule || result.summary, why: draft.why || bug?.title, module: job.module, testFile,
       testSource: readFileSync(join(file(join('jobs', job.id)), 'ws', testFile), 'utf8'), proof: result.proof, run: opts.name, jobId: job.id, bugId: job.data.bugId
     })
-    log('bus', 'published', { type: 'contract.proposed', from: 'keeper', to: 'person', title: contract.title, summary: contract.rule })
+    log('bus', 'published', { type: 'contract.proposed', job: job.id, from: 'keeper', to: 'person', title: contract.title, summary: contract.rule })
   }
 
   // The branch breaks a rule a person approved earlier. That is a proven bug: the rule's own test goes to the Fixer.
@@ -315,8 +343,8 @@ export async function runNight(argv, overrides = {}) {
   function recordBugs(job, result, record) {
     const suspected = state.bugs.find(bug => bug.id === job.data.bugId)
     const confirmed = result.bugs ?? []
-    if (job.kind === 'bughunt' && suspected && !confirmed.length && result.status === 'clean') suspected.status = 'dismissed'
-    if (!confirmed.length || job.kind === 'bugfix') return
+    if (job.data.suspicion && suspected?.status === 'noticed' && !confirmed.length && result.checked?.includes(suspected.module)) suspected.status = 'dismissed'
+    if (!confirmed.length || job.kind === 'bugfix' || job.kind === 'contract') return
     const fixed = Boolean(record.commit)
     const saved = hashesOf(integration.dir)
     const items = fixed ? confirmed : confirmed.filter(bug => saved[bug.module])
@@ -334,7 +362,6 @@ export async function runNight(argv, overrides = {}) {
 
   // Commit accepted work, then test the whole branch again. A failure rolls the branch back.
   async function integrate(job, result) {
-    step('commit')
     const before = await integration.head()
     const bug = job.kind === 'bugfix' ? state.bugs.find(b => b.id === job.data.bugId) : null
     const marker = `Job: ${opts.name}/${job.id} `
@@ -365,7 +392,10 @@ export async function runNight(argv, overrides = {}) {
     verify: input => deps.verifyJob(input), weakness: input => deps.weakestModule(input), regression: input => deps.provesFix(input)
   }
 
-  async function waitForTirion(error) {
+  // Every lane runs into the same limit, so they all wait for the same moment.
+  let pause = null
+  const waitForTirion = error => pause ??= waitOnce(error).finally(() => { pause = null })
+  async function waitOnce(error) {
     const until = Math.min(...routerStatus().routes.map(route => Date.parse(route.parkedUntil ?? '') || Date.now() + 60000))
     const ms = Math.max(1000, Math.min(until, deadline) - Date.now())
     state.stats.waits++
@@ -374,46 +404,86 @@ export async function runNight(argv, overrides = {}) {
     await deps.sleep(ms)
   }
 
-  // Runs or resumes state.current. Returns false when Tirion is unavailable and the job must be tried again later.
-  async function work() {
-    const { job, startedAt } = state.current
-    // Killed after the result was saved but before the job was closed: only the follow-up is left to do.
-    const saved = state.jobs.find(done => done.id === job.id)
-    if (saved) {
-      if (saved.commit) await measure()
-      await push()
-      state.current = null
+  // The package works on its own copy of the branch, taken once, so what others save meanwhile cannot shift under it.
+  async function startCopy(item, jobDir) {
+    const from = join(jobDir, 'from')
+    if (existsSync(from)) return from
+    const { job } = item
+    const patch = job.kind === 'bugfix' ? state.bugs.find(bug => bug.id === job.data.bugId)?.patch ?? '' : ''
+    await alone(async () => {
+      rmSync(from + '.tmp', { recursive: true, force: true })
+      await applyToCopy({ from: integration.dir, to: from + '.tmp', patch, modulesDir })
+      item.base = await integration.head()
+      persist()
+      renameSync(from + '.tmp', from)
+    })
+    return from
+  }
+
+  // Runs or resumes one package. Returns false when it must be tried again, for example after Tirion was unavailable.
+  async function work(item) {
+    const { job, startedAt } = item
+    const jobDir = file(join('jobs', job.id))
+    const close = () => {
+      state.active = state.active.filter(other => other !== item)
+      rmSync(join(jobDir, 'from'), { recursive: true, force: true })
       outputs()
       return true
     }
-    const jobDir = file(join('jobs', job.id))
+    // Killed after the result was saved but before the job was closed: only the follow-up is left to do.
+    const saved = state.jobs.find(done => done.id === job.id)
+    if (saved) {
+      await alone(async () => {
+        if (saved.commit) await measure()
+        await push()
+      })
+      return close()
+    }
     mkdirSync(jobDir, { recursive: true })
-    const patch = job.kind === 'bugfix' ? state.bugs.find(bug => bug.id === job.data.bugId)?.patch : null
-    const from = patch ? join(jobDir, 'from') : integration.dir
     let result
     try {
-      if (patch && !existsSync(from)) await applyToCopy({ from: integration.dir, to: from, patch, modulesDir })
-      result = await deps.runPackage({ job, dir: jobDir, from, modulesDir, workers, log: jobLog })
+      const from = await startCopy(item, jobDir)
+      result = await deps.runPackage({ job, dir: jobDir, from, modulesDir, workers: { ...workers, enter: agent => enter(item, agent) }, log: jobLog(item) })
     } catch (error) {
       log(job.agent, 'error', { job: job.id, message: message(error), kind: error?.kind ?? null })
       if (WAITING.has(error?.kind)) {
         await waitForTirion(error)
         return false
       }
-      state.current.errors = (state.current.errors ?? 0) + 1
+      item.errors = (item.errors ?? 0) + 1
       persist()
-      if (state.current.errors < MAX_ERRORS) return false
+      if (item.errors < MAX_ERRORS) return false
       result = { status: 'held', reason: message(error), rounds: 0, files: [] }
     }
+    return alone(() => finish(item, result, { jobDir, startedAt, close }))
+  }
+
+  // Another package was saved while this one was on its way, and the two do not fit together. It starts once more from
+  // the branch as it is now, instead of being blamed for it.
+  async function startOver(item, jobDir, reason) {
+    if (item.again || !item.base || item.base === await integration.head()) return false
+    item.again = true
+    item.job.data.previousFailure = `Nothing was wrong with it, but other work was saved in the meantime and the two did not fit together: ${reason}`
+    log('sentinel', 'start_over', { job: item.job.id, title: item.title, reason })
+    rmSync(jobDir, { recursive: true, force: true })
+    persist()
+    return true
+  }
+
+  async function finish(item, result, { jobDir, startedAt, close }) {
+    const { job } = item
+    const caught = item.trail.map(stop => /^(\d+) of \d+ surviving/.exec(stop.note ?? '')?.[1]).findLast(Boolean)
     const record = {
       id: job.id, key: job.key, kind: job.kind, agent: job.agent, title: job.title, module: job.module, attempt: job.attempt, status: result.status,
       proof: result.proof ?? null, summary: result.summary ?? '', reason: result.reason ?? null, rounds: result.rounds ?? 0, review: result.review ?? null,
-      findings: job.data.findings?.length ?? 0, killed: result.status === 'accepted' ? (result.killed ?? 0) + (job.kind === 'tests' ? Number(/^\d+/.exec(result.proof ?? '')?.[0] ?? 0) : 0) : 0,
-      commit: null, startedAt, endedAt: null, why: job.why ?? '', chosen: Boolean(job.chosen), bugs: (result.bugs ?? []).length, bugId: job.data.bugId ?? null, trail: state.current.trail
+      findings: job.data.findings?.length ?? 0, killed: result.status === 'accepted' ? (result.killed ?? 0) + Number(caught ?? 0) : 0,
+      commit: null, startedAt, endedAt: null, why: job.why ?? '', chosen: Boolean(job.chosen), bugs: (result.bugs ?? []).length, bugId: job.data.bugId ?? null, trail: item.trail
     }
     if (result.status === 'accepted' && job.kind !== 'contract') {
+      step(item, 'commit')
       const outcome = await integrate(job, result)
       if (outcome.commit) record.commit = outcome.commit
+      else if (await startOver(item, jobDir, outcome.error)) return false
       else Object.assign(record, { status: 'held', reason: outcome.error })
     }
     if (result.patch && record.status === 'accepted') save(join(jobDir, 'accepted.patch'), result.patch)
@@ -424,66 +494,115 @@ export async function runNight(argv, overrides = {}) {
     }
     for (const bug of result.noticed ?? []) suspect({ ...bug, from: job.agent })
     if (record.commit || result.status === 'clean') {
-      const saved = hashesOf(integration.dir)
-      for (const module of result.checked ?? []) if (saved[module]) state.checked[module] = saved[module]
+      const now = hashesOf(integration.dir)
+      for (const module of result.checked ?? []) if (now[module]) state.checked[module] = now[module]
     }
     record.endedAt = Date.now()
     state.jobs.push(record)
     log('release', record.status, { job: job.id, agent: job.agent, title: job.title, commit: record.commit, proof: record.proof, reason: record.reason, rounds: record.rounds })
     if (record.commit) {
-      step('metrics')
+      step(item, 'metrics')
       await measure(result.files)
       await push()
     }
-    state.current = null
-    rmSync(join(jobDir, 'from'), { recursive: true, force: true })
-    outputs()
-    return true
+    return close()
   }
 
-  // Scout reads the situation and picks one of the jobs that make sense now, with its reason.
+  // Scout reads the situation and picks work for a maker who is free, with its reason.
   async function choose(options) {
-    const remainingMin = Math.round((deadline - Date.now()) / 60000)
-    const next = followUp(options)
-    if (next) return { ...next, why: next.signal, chosen: false, options: options.length }
-    const { job, why, chosen } = await deps.chooseJob({ options, history: state.jobs, now: state.now, remainingMin, skips: state.skips, ask: deps.ask })
-    for (const option of options) state.skips[option.key] = option.key === job.key ? 0 : (state.skips[option.key] ?? 0) + 1
-    return { ...job, why, chosen, options: options.length }
+    const started = Date.now()
+    state.thinking = true
+    outputs()
+    try {
+      const { job, why, chosen } = await deps.chooseJob({ options, history: state.jobs, now: { ...state.now, inProgress: state.active.map(item => item.title) }, remainingMin: Math.round((deadline - Date.now()) / 60000), ask: deps.ask })
+      return { job: { ...job, why, chosen, options: options.length }, started }
+    } finally { state.thinking = false }
+  }
+
+  const HANDS_OVER = { contract: 'fixer', bugfix: 'reviewer' }
+  async function start(job, started) {
+    job.data.contracts = contracts.approved().map(contract => contract.rule)
+    job.data.lessons = (await contracts.recall(`${job.title} ${job.module}`)).filter(text => !text.startsWith('Approved rule:'))
+    const by = MAKERS[job.kind] ? 'scout' : job.data.testFile ? 'keeper' : HANDS_OVER[job.kind]
+    const item = { job, agent: job.agent, title: job.title, step: 'plan', startedAt: Date.now(), since: Date.now(), errors: 0, waiting: null, trail: [{ agent: by, at: 'plan', start: started, end: Date.now(), outcome: 'done', note: job.why }] }
+    state.active.push(item)
+    if (by === 'scout') {
+      state.lastStart = Date.now()
+      state.counts.planned++
+    }
+    log(by, 'planned', { job: job.id, kind: job.kind, agent: job.agent, title: job.title, attempt: job.attempt, module: job.module, reason: job.why, chosen: job.chosen, options: job.options })
+    persist()
+    drive(item)
+  }
+
+  // Every package walks on its own. The loop below wakes up when a maker is free or a package is done, and to look around.
+  const walking = new Set()
+  let fatal = null
+  let stirred = false
+  let wake = () => {}
+  function stir() {
+    stirred = true
+    wake()
+  }
+  function drive(item) {
+    const walk = async () => { while (!await work(item) && Date.now() < deadline && !fatal); }
+    const going = walk().catch(error => { fatal ??= error }).finally(() => { walking.delete(going); stir() })
+    walking.add(going)
+  }
+  // Whatever happened while the loop was busy counts too, so nothing waits for the next look.
+  async function rest(ms) {
+    if (!stirred) await Promise.race([deps.sleep(ms), new Promise(resolve => { wake = () => resolve(null) })])
+    stirred = false
+  }
+
+  // A package belongs to its maker until it leaves the make room, and to the maker's line when it waits there.
+  const atMaker = item => item.waiting ?? (['plan', 'make', 'strengthen'].includes(item.step) ? activeAgent(item) ?? item.agent : null)
+
+  // Gives out as much work as there is room for right now.
+  async function handOut() {
+    while (Date.now() < deadline - deps.lastStartMs && !fatal) {
+      const known = candidates({
+        backlog, history: [...state.jobs, ...state.active.filter(item => !state.jobs.some(job => job.id === item.job.id)).map(item => ({ ...item.job, status: 'active' }))],
+        ...currentFindings(), checked: state.checked, scores: state.scores, hashes: hashesOf(integration.dir), bugs: state.bugs
+      })
+      // One place more than the lanes, so a repair or a new rule never has to wait for the makers.
+      const next = followUp(known)
+      if (next && state.active.length <= opts.lanes) {
+        await start({ ...next, why: next.signal, chosen: false, options: known.length }, Date.now())
+        continue
+      }
+      if (state.active.length >= opts.lanes || state.lastStart + opts.paceMs > Date.now()) return
+      const options = forMakers(known, { busy: state.active.map(atMaker).filter(Boolean), onTheWay: state.active.map(item => item.agent) })
+      if (!options.length) {
+        if (!state.active.length) log('scout', 'no_work', { waitingFor: state.pushedSha && !state.sonar?.fresh ? 'a new SonarQube scan' : 'new work' })
+        return
+      }
+      const { job, started } = await choose(options)
+      await start(job, started)
+    }
   }
 
   if (!state.now) await measure()
   await enforceContracts()
   await push()
-  while (Date.now() < deadline) {
+  for (const item of state.active) drive(item)
+  while (Date.now() < deadline && !fatal) {
     state.cycle++
-    log('shift', 'cycle', { index: state.cycle, remainingMin: Math.round((deadline - Date.now()) / 60000) })
-    if (!state.current) await enforceContracts()
-    await push()
-    await poll()
-    if (!state.current) {
-      const early = state.lastStart + opts.paceMs - Date.now()
-      const late = deadline - Date.now() < deps.lastStartMs
-      const known = late ? [] : candidates({
-        backlog, history: state.jobs, ...currentFindings(), checked: state.checked, scores: state.scores, hashes: hashesOf(integration.dir), bugs: state.bugs
-      })
-      const options = early > 0 && !followUp(known) ? [] : known
-      const thinking = Date.now()
-      const job = options.length ? await choose(options) : null
-      if (!job) {
-        if (!late && early <= 0) log('scout', 'no_work', { waitingFor: state.pushedSha && !state.sonar?.fresh ? 'a new SonarQube scan' : 'new work' })
-        outputs()
-        await deps.sleep(Math.max(100, Math.min(early > 0 ? early : 60000, 60000, deadline - Date.now())))
-        continue
-      }
-      job.data.contracts = contracts.approved().map(contract => contract.rule)
-      job.data.lessons = (await contracts.recall(`${job.title} ${job.module}`)).filter(text => !text.startsWith('Approved rule:'))
-      state.current = { job, agent: job.agent, title: job.title, step: 'plan', startedAt: Date.now(), since: Date.now(), errors: 0, trail: [{ agent: 'scout', at: 'plan', start: thinking, end: Date.now(), outcome: 'done', note: job.why }] }
-      state.lastStart = Date.now()
-      state.counts.planned++
-      log('scout', 'planned', { job: job.id, kind: job.kind, agent: job.agent, title: job.title, attempt: job.attempt, module: job.module, reason: job.why, chosen: job.chosen, options: job.options })
-      persist()
-    }
-    await work()
+    log('shift', 'cycle', { index: state.cycle, active: state.active.length, remainingMin: Math.round((deadline - Date.now()) / 60000) })
+    await alone(async () => {
+      await enforceContracts()
+      await push()
+      await poll()
+    })
+    await handOut()
+    outputs()
+    const early = state.lastStart + opts.paceMs - Date.now()
+    await rest(Math.max(20, Math.min(early > 0 ? early : 60000, 60000, deadline - Date.now())))
+  }
+  await Promise.all(walking)
+  if (fatal) {
+    clearInterval(heartbeat)
+    throw fatal
   }
   await poll(true)
   clearInterval(heartbeat)

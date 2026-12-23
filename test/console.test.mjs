@@ -459,7 +459,7 @@ function nightFile(extra = {}) {
   return JSON.stringify({
     version: 2, name: 'Corner Shop night', target: 'Corner Shop', started: Date.parse(at(0)), deadline: Date.parse(at(360)), ended: null, updated: Date.parse(at(30)), cycle: 2,
     branch: 'night/corner-shop', pr: { number: 7, url: 'https://github.com/Nishannt-X/TNM.ai/pull/7', token: 'private' }, headSha: 'a'.repeat(40),
-    current: { jobId: 'J003', agent: 'fixer', title: 'Make 3 failing tests pass in refunds.mjs', step: 'fix', since: Date.parse(at(20)), token: 'private', trail: [{ agent: 'scout', at: 'plan', outcome: 'done', note: wild, start: 1, end: 2, token: 'private' }, { agent: 'intruder' }, 'bad'] },
+    active: [{ jobId: 'J003', agent: 'fixer', title: 'Make 3 failing tests pass in refunds.mjs', step: 'fix', since: Date.parse(at(20)), token: 'private', waiting: 'reviewer', trail: [{ agent: 'scout', at: 'plan', outcome: 'done', note: wild, start: 1, end: 2, token: 'private' }, { agent: 'intruder' }, 'bad'] }, 'bad'],
     agents: [{ id: 'scout', name: 'Scout', does: 'Finds the work', status: 'idle', doing: null, accepted: 4, held: 0, tried: 4, metric: '4 jobs planned', token: 'private' },
       { id: 'fixer', name: wild, does: wild, status: 'working', doing: 'refunds', accepted: 1, held: 1, tried: 2, metric: '1 fix accepted' },
       { id: 'fixer', name: 'duplicate' }, { id: 'intruder', name: 'x' }, 'bad'],
@@ -510,7 +510,7 @@ test('state sanitizes night crews of version 2 through an allow-list', async t =
   assert.equal(crew.target, 'Corner Shop')
   assert.deepEqual(crew.pr, { number: 7, url: 'https://github.com/Nishannt-X/TNM.ai/pull/7' })
   assert.equal(crew.headSha, 'a'.repeat(40))
-  assert.deepEqual(crew.current, { jobId: 'J003', agent: 'fixer', title: 'Make 3 failing tests pass in refunds.mjs', step: 'fix', since: Date.parse(at(20)), trail: [{ agent: 'scout', at: 'plan', outcome: 'done', note: 'w'.repeat(239) + '…', start: 1, end: 2 }] })
+  assert.deepEqual(crew.active, [{ jobId: 'J003', agent: 'fixer', title: 'Make 3 failing tests pass in refunds.mjs', step: 'fix', since: Date.parse(at(20)), waiting: 'reviewer', trail: [{ agent: 'scout', at: 'plan', outcome: 'done', note: 'w'.repeat(239) + '…', start: 1, end: 2 }] }])
   assert.deepEqual(crew.agents.map(a => a.id), ['scout', 'fixer'])
   assert.equal(crew.agents[1].name.length, 40)
   assert.equal(crew.agents[1].does.length, 120)
@@ -552,7 +552,7 @@ test('night crew caps jobs and bugs, keeps the newest, filters links and stays c
   mkdirSync(dir, { recursive: true })
   const jobs = Array.from({ length: 200 }, (_, i) => ({ id: 'J' + i, agent: 'builder', status: 'accepted', title: 'job ' + i }))
   const bugs = Array.from({ length: 90 }, (_, i) => ({ id: 'B' + i, status: 'found', title: 'bug ' + i, items: Array.from({ length: 20 }, () => ({ title: 't' })) }))
-  writeFileSync(join(dir, 'crew.json'), nightFile({ jobs, bugs, agents: 'no', current: 'no', pr: { number: 1, url: 'https://evil.example/github.com/pull/1' }, name: '', stats: null }))
+  writeFileSync(join(dir, 'crew.json'), nightFile({ jobs, bugs, agents: 'no', active: 'no', pr: { number: 1, url: 'https://evil.example/github.com/pull/1' }, name: '', stats: null }))
   const [crew] = (await state()).crews
   assert.equal(crew.jobs.length, 120)
   assert.equal(crew.jobs[0].id, 'J80')
@@ -561,7 +561,7 @@ test('night crew caps jobs and bugs, keeps the newest, filters links and stays c
   assert.equal(crew.bugs[0].id, 'B30')
   assert.ok(crew.bugs.every(b => b.items.length === 6))
   assert.equal(crew.pr, null)
-  assert.equal(crew.current, null)
+  assert.deepEqual(crew.active, [])
   assert.deepEqual(crew.agents, [])
   assert.equal(crew.name, 'big')
   assert.equal(crew.stats.heartbeats, 0)

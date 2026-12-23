@@ -5,6 +5,8 @@
 //   check room   Sentinel runs every test, Bug Hunter tries to break it, and Reviewer rules on what was reported.
 //   repair       A real bug goes to Fixer, who must add a test that fails on the code from before the fix.
 //
+// Many packages can be on the way at once. Each agent handles one at a time, so a package may wait in line for the next one.
+//
 // The route is not planned in advance. After each stop, route() looks at what just happened and picks the next one.
 // Every stop is a step of one durable Omega workflow, so a crash continues at the stop where it happened.
 import { createHash } from 'node:crypto'
@@ -23,7 +25,7 @@ const WEAK_SCORE = 0.9
 const PATCH_LIMIT = 60000
 const MODULE = /^shop\/[\w-]+\.mjs$/
 const STATION = { make: null, strengthen: 'mutation', check: 'sentinel', hunt: 'hunter', judge: 'reviewer', fix: 'fixer' }
-const FIRST = { bughunt: 'hunt', bugfix: 'fix' }
+const FIRST = { bugfix: 'fix' }
 const WHOLE = new Set(['after_superstep', 'finished'])
 
 const sha = text => createHash('sha256').update(String(text)).digest('hex').slice(0, 16)
@@ -47,12 +49,8 @@ function sendBack(state, reason) {
   return goTo({ ...state, failures }, state.back, reason)
 }
 
-// Tests and rules change no shop code, so Bug Hunter is only needed when their maker noticed something odd. A rule is one
-// test file and nothing else, so what its author notices becomes a job of its own.
-function needsHunt(job, state) {
-  if (state.hunted || job.kind === 'contract') return false
-  return job.kind !== 'tests' || state.noticed.length > 0
-}
+// A rule is one test file and nothing else, so what its author notices becomes a job of its own.
+const needsHunt = (job, state) => !state.hunted && job.kind !== 'contract'
 
 /**
  * The next stop, given what just happened at the current one. Pure, so every turn of the road is tested.
@@ -69,8 +67,6 @@ export function route(job, state, seen) {
   }
   if (state.at === 'hunt') {
     const next = { ...state, hunted: true, claims: seen.bugs }
-    if (seen.unread && job.kind === 'bughunt') return stop(next, 'held', 'The hunt gave no readable answer')
-    if (job.kind === 'bughunt' && !seen.bugs.length && !next.bugs.length) return stop(next, 'clean')
     return goTo(next, 'judge')
   }
   // Reviewer has ruled. An answer nobody can read is asked for once more; it is not the maker's fault.
@@ -81,7 +77,6 @@ export function route(job, state, seen) {
     return next.tries.fix >= MAX_TRIES ? stop(next, 'held', reason) : goTo(next, 'fix', reason)
   }
   const next = { ...state, claims: [] }
-  if (job.kind === 'bughunt' && !next.bugs.length) return stop(next, 'clean')
   if (seen.verdict === 'approve') return stop(next, 'accepted')
   return sendBack(next, `The reviewer asked for changes: ${seen.notes || 'no notes given'}`)
 }
@@ -162,7 +157,7 @@ function restoreShop(ws, from) {
 /**
  * Carry one job through the rooms until it is accepted, held or found clean.
  * @param {{ job: any, dir: string, from: string, modulesDir?: string, workers: any, log?: Function }} input
- *   workers: work(agent, prompt, cwd), probe(agent, prompt, cwd), verify(input), weakness({ dir, modules, ids }), regression({ dir, before, tests })
+ *   workers: enter(agent) waits in line and returns how to leave, work(agent, prompt, cwd), probe(agent, prompt, cwd), verify(input), weakness({ dir, modules, ids }), regression({ dir, before, tests })
  */
 export async function runPackage({ job, dir, from, modulesDir, workers, log = () => {} }) {
   mkdirSync(dir, { recursive: true })
@@ -261,6 +256,7 @@ export async function runPackage({ job, dir, from, modulesDir, workers, log = ()
     const { at } = state
     const agent = STATION[at] ?? job.agent
     const counted = at in state.tries ? { ...state, tries: { ...state.tries, [at]: state.tries[at] + 1 } } : state
+    const leave = await workers.enter?.(agent)
     log(agent, at, { round: counted.tries[at] ?? null })
     let seen
     try {
@@ -268,7 +264,7 @@ export async function runPackage({ job, dir, from, modulesDir, workers, log = ()
     } catch (error) {
       if (hasKind(error)) throw error
       seen = at === 'check' ? { ok: false, stage: 'check', output: oneLine(error?.message ?? error) } : at === 'hunt' ? { bugs: [], unread: true, note: 'The hunt crashed' } : at === 'judge' ? { real: [], unread: true, verdict: 'request_changes', risk: 'high', notes: 'The review crashed' } : { note: oneLine(error?.message ?? error) }
-    }
+    } finally { leave?.() }
     const outcome = outcomeOf(at, seen)
     const note = oneLine(at === 'check' ? (seen.ok ? seen.proof : seen.output) : at === 'hunt' ? seen.bugs.map(bug => bug.title).join('; ') || seen.note : at === 'judge' ? seen.real.map(bug => bug.title).join('; ') || seen.notes : seen.summary || seen.note, 240)
     log(agent, at + '_done', { outcome, note, count: seen.bugs?.length ?? seen.real?.length ?? null, risk: seen.risk ?? null })
@@ -323,7 +319,9 @@ export async function runPackage({ job, dir, from, modulesDir, workers, log = ()
   const state = saved?.phase === 'finished' ? JSON.parse(saved.state.nodes['stop' + MAX_STOPS].content) : await walk()
   const { patch, files } = await readPatch(ws)
   const accepted = state.end === 'accepted' && Boolean(patch.trim()) && sha(patch) === state.shaOk
-  const status = accepted ? 'accepted' : state.end === 'clean' ? 'clean' : 'held'
+  // Everything was covered already and nobody could break it.
+  const clean = state.end === 'accepted' && job.kind === 'tests' && !patch.trim()
+  const status = accepted ? 'accepted' : clean ? 'clean' : 'held'
   return {
     status, patch: status === 'accepted' ? patch : '', files: status === 'clean' ? [] : files, proof: state.proof, summary: state.summary || state.trail.findLast(t => ['fix', 'hunt'].includes(t.at))?.note || '', review: state.review,
     rounds: state.tries.make + state.tries.fix, bugs: state.bugs, noticed: state.hunted ? [] : state.noticed, checked: state.checked ?? [], draft: state.draft, failures: state.failures, trail: state.trail, killed: state.extraKilled, unfixedDir: existsSync(unfixed) ? unfixed : null,

@@ -87,6 +87,11 @@ export async function openIntegration({ repoDir, dir, branch, baseRef = 'HEAD' }
       await git(['reset', '--hard', '-q', sha], { cwd: dir })
       await git(['clean', '-fdq'], { cwd: dir })
     },
+    /** Undo anything that was not committed, after a crash in the middle of a save. */
+    async clean() {
+      await git(['reset', '--hard', '-q', 'HEAD'], { cwd: dir })
+      await git(['clean', '-fdq'], { cwd: dir })
+    },
     async push(remote = 'origin') {
       await git(['push', '-u', remote, branch], { cwd: dir })
       return true

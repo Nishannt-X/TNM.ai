@@ -1,40 +1,52 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { candidates, followUp, nextJob } from '../src/planner.mjs'
+import { candidates, followUp, forMakers, nextJob } from '../src/planner.mjs'
 
 const backlog = [{ id: 'SHOP-1', title: 'Gift cards', module: 'shop/giftcards.mjs', criteria: ['a'] }]
 const hashes = { 'shop/cart.mjs': 'h1', 'shop/tax.mjs': 'h2' }
 const issue = (key, file, severity = 'MAJOR', line = 1) => ({ key, file, severity, line, rule: 'r', message: 'm' })
 const scores = { 'shop/tax.mjs': { score: 0.5, killed: 1, total: 2, survivors: [{ id: 'm1' }] } }
 
-test('kinds of work take turns, least tried first', () => {
-  const known = { backlog, hashes, sonarFresh: true, sonarIssues: [issue('k', 'shop/cart.mjs')], scores }
+const checked = { ...hashes }
+const kinds = known => candidates(known).map(job => job.kind)
+
+test('the three makers take turns, and nobody else gets work from Scout', () => {
+  const known = { backlog, hashes, checked, sonarFresh: true, sonarIssues: [issue('k', 'shop/cart.mjs')], scores }
   const history = []
-  const kinds = []
-  for (let i = 0; i < 4; i++) {
-    const job = nextJob({ ...known, history })
-    kinds.push(job.kind)
-    history.push({ ...job, status: 'accepted' })
-  }
-  assert.deepEqual(kinds, ['feature', 'bughunt', 'sonar', 'tests'])
-  assert.deepEqual(history.map(j => j.id), ['J001', 'J002', 'J003', 'J004'])
-  assert.deepEqual(history.map(j => j.agent), ['builder', 'hunter', 'sonar', 'mutation'])
+  for (let i = 0; i < 3; i++) history.push({ ...nextJob({ ...known, history }), status: 'accepted' })
+  assert.deepEqual(history.map(j => [j.id, j.kind, j.agent]), [['J001', 'feature', 'builder'], ['J002', 'sonar', 'sonar'], ['J003', 'tests', 'mutation']])
+  const all = candidates({ ...known, bugs: [{ id: 'B1', status: 'found', module: 'shop/tax.mjs', title: 'x' }, { id: 'B2', status: 'noticed', module: 'shop/cart.mjs', title: 'y', foundBy: 'keeper' }] })
+  assert.ok(forMakers(all).every(job => ['builder', 'sonar', 'mutation'].includes(job.agent)))
 })
 
-test('confirmed bugs come first, then suspected ones', () => {
+test('a maker who is busy gets nothing, and one without a package goes first', () => {
+  const options = candidates({ backlog, hashes, scores })
+  assert.deepEqual([...new Set(forMakers(options, { busy: ['mutation'] }).map(job => job.agent))], ['builder'])
+  assert.deepEqual([...new Set(forMakers(options, { onTheWay: ['builder'] }).map(job => job.agent))], ['mutation'])
+  assert.equal(forMakers(options, { onTheWay: ['builder', 'mutation'] }).length, options.length)
+  assert.deepEqual(forMakers(options, { busy: ['builder', 'mutation'] }), [])
+})
+
+test('a module that is being changed right now is left alone', () => {
+  const active = { id: 'J001', kind: 'tests', key: 'other', module: 'shop/tax.mjs', status: 'active' }
+  assert.deepEqual(candidates({ hashes, scores, history: [active] }).map(job => job.module), ['shop/cart.mjs'])
+  assert.deepEqual(kinds({ hashes, checked, history: [active], bugs: [{ id: 'B1', status: 'found', module: 'shop/tax.mjs', title: 'x' }] }), [])
+  assert.deepEqual(candidates({ backlog, history: [{ id: 'J001', kind: 'feature', key: 'SHOP-1', module: 'shop/giftcards.mjs', status: 'active' }] }), [])
+})
+
+test('a confirmed bug comes first, and a suspected one goes through Mutation Hunter', () => {
   const bugs = [
     { id: 'B1', status: 'noticed', module: 'shop/cart.mjs', title: 's', foundBy: 'builder' },
     { id: 'B2', status: 'found', module: 'shop/tax.mjs', title: 'rounds twice', tests: ['t1'] }
   ]
-  const fix = nextJob({ backlog, hashes, bugs })
+  const fix = nextJob({ hashes, checked, bugs })
   assert.equal(fix.kind, 'bugfix')
   assert.match(fix.goal, /t1/)
-  const check = nextJob({ backlog, hashes, bugs, history: [{ ...fix, status: 'accepted' }] })
-  assert.equal(check.kind, 'bughunt')
-  assert.equal(check.data.bugId, 'B1')
+  const check = nextJob({ hashes, checked, bugs, history: [{ ...fix, status: 'accepted' }] })
+  assert.deepEqual([check.kind, check.agent, check.data.bugId, check.data.suspicion.title, check.data.inspect], ['tests', 'mutation', 'B1', 's', true])
 })
 
-test('a fixed bug becomes a contract, and features are hunted against their own criteria', () => {
+test('a fixed bug becomes a contract, and features are checked against their own criteria', () => {
   const bugs = [{ id: 'B1', status: 'fixed', commit: 'abc', unfixedDir: '/before', module: 'shop/tax.mjs', title: 'rounds twice', items: [{ title: 'x' }] }]
   const job = nextJob({ backlog, hashes, bugs })
   assert.deepEqual([job.kind, job.agent, job.data.unfixedDir], ['contract', 'keeper', '/before'])
@@ -53,23 +65,18 @@ test('a failed job gets one more try with its failure, then rests', () => {
 test('SonarQube findings wait for a fresh scan and are grouped by file', () => {
   const sonarIssues = [issue('a', 'shop/cart.mjs', 'MINOR'), issue('b', 'shop/tax.mjs', 'CRITICAL', 9), issue('c', 'shop/tax.mjs', 'MINOR', 2), issue('d', 'src/other.mjs')]
   assert.equal(nextJob({ sonarIssues, hashes: {}, sonarFresh: true }), null)
-  const history = [{ id: 'x', kind: 'bughunt', module: 'shop/cart.mjs', key: 'z', status: 'clean' }]
-  assert.equal(nextJob({ sonarIssues, hashes, history }).kind, 'bughunt')
-  const job = nextJob({ sonarIssues, hashes, history, sonarFresh: true })
+  assert.equal(nextJob({ sonarIssues, hashes, checked }), null)
+  const job = nextJob({ sonarIssues, hashes, checked, sonarFresh: true })
   assert.equal(job.module, 'shop/tax.mjs')
   assert.deepEqual(job.data.findings.map(f => f.key), ['b', 'c'])
 })
 
-test('modules are hunted again only after they change', () => {
-  const history = Object.entries(hashes).map(([m, h], i) => ({ id: 'J' + i, kind: 'bughunt', module: m, key: `hunt:${m}:${h}`, status: 'clean' }))
-  assert.equal(nextJob({ hashes, history }), null)
-  assert.equal(nextJob({ hashes: { ...hashes, 'shop/tax.mjs': 'new' }, history }).module, 'shop/tax.mjs')
-  assert.equal(nextJob({ scores: { 'shop/tax.mjs': { score: 0.95, survivors: [{}] } }, hashes, history }), null)
-})
-
-test('a module that passed the check room is not inspected again until it changes', () => {
-  const checked = { 'shop/cart.mjs': 'h1', 'shop/tax.mjs': 'old' }
-  assert.deepEqual(candidates({ hashes, checked }).map(job => job.module), ['shop/tax.mjs'])
+test('a module is checked once, again after it changes, and longer while its tests are weak', () => {
+  assert.equal(nextJob({ hashes, checked }), null)
+  const [job] = candidates({ hashes, checked: { ...checked, 'shop/tax.mjs': 'old' } })
+  assert.deepEqual([job.module, job.title, job.data.inspect], ['shop/tax.mjs', 'Test tax.mjs against its spec', true])
+  assert.equal(nextJob({ hashes, checked, scores }).data.survivors.length, 1)
+  assert.equal(nextJob({ hashes, checked, scores: { 'shop/tax.mjs': { score: 0.95, survivors: [{}] } } }), null)
 })
 
 test('a rule for a fixed bug and a repair for a broken rule follow by themselves', () => {
@@ -78,6 +85,7 @@ test('a rule for a fixed bug and a repair for a broken rule follow by themselves
   assert.equal(followUp(candidates({ backlog, bugs: [fixed] })).kind, 'contract')
   const repair = followUp(candidates({ backlog, bugs: [fixed, broken] }))
   assert.deepEqual([repair.kind, repair.signal], ['bugfix', 'Saved code breaks a rule you approved'])
-  assert.equal(followUp(candidates({ backlog, bugs: [{ ...broken, testFile: undefined, contractId: undefined }] })), null)
+  assert.equal(followUp(candidates({ backlog, bugs: [{ ...broken, testFile: undefined, contractId: undefined }] })).kind, 'bugfix')
+  assert.equal(followUp(candidates({ backlog })), null)
   assert.equal(candidates({ bugs: [{ ...fixed, contractId: 'C1' }] }).length, 0)
 })

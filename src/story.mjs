@@ -26,10 +26,10 @@ function recorder() {
       // A review that never gave a verdict did not happen.
       if (stop && !(stop.at === 'judge' && outcome === 'done')) self.add(t, { job, agent: stop.agent, at: stop.at, round: stop.round, ms: Math.max(0, t - stop.t), outcome, note })
     },
-    choose(t, job, title, note) {
+    choose(t, job, title, note, agent = 'scout') {
       self.current = job
       titles.set(job, title)
-      self.add(t, { job, agent: 'scout', at: 'plan', outcome: 'done', note })
+      self.add(t, { job, agent, at: 'plan', outcome: 'done', note })
     },
     end(t, job, outcome, note) {
       self.finish(t, job)
@@ -42,7 +42,7 @@ function recorder() {
 // Runs of the night manager: every job has a number.
 function readNumbered(log, rounds, { t, role, event, data }) {
   const job = text(data.job, 40) || log.current
-  if (role === 'scout' && event === 'planned') return log.choose(t, job, text(data.title, 120), text(data.reason))
+  if (event === 'planned' && AGENTS.has(role)) return log.choose(t, job, text(data.title, 120), text(data.reason), role)
   if (role === 'release') {
     if (!log.titles.has(job)) log.titles.set(job, text(data.title, 120))
     if (Number(data.rounds) > 0) rounds.set(job, Number(data.rounds))
@@ -121,7 +121,7 @@ function readShared(log, { t, role, event, data }) {
     const fixed = data.type === 'bug.fixed'
     log.add(t, { kind: 'bug', job: text(data.job, 40) || log.current, title: text(data.title ?? data.bug?.title), agent: fixed ? 'fixer' : AGENTS.has(data.from) ? data.from : 'hunter', outcome: fixed ? 'fixed' : 'proved' })
   } else if (role === 'bus' && data.type === 'contract.proposed') {
-    log.add(t, { kind: 'rule', title: text(data.title), agent: 'keeper', outcome: 'proposed', note: text(data.summary) })
+    log.add(t, { kind: 'rule', job: text(data.job, 40) || log.current, title: text(data.title), agent: 'keeper', outcome: 'proposed', note: text(data.summary) })
   } else if (role === 'keeper' && ['approved', 'rejected', 'enforced'].includes(event)) {
     log.add(t, { kind: 'rule', job: null, title: text(data.title), agent: 'keeper', outcome: event, note: text(data.summary) })
   } else return false

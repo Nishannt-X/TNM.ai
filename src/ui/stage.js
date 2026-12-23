@@ -1,7 +1,7 @@
 // The workflow as a small isometric world: every agent stands on its own tile, and the job travels between the rooms.
 // Builds SVG nodes only. Run data is never parsed as HTML. The replay page draws past nights with the same scene.
 import { robot } from './crew-view.js'
-import { agentBoard, agentInfo, changeJobs, heroInfo, plural } from './night-format.js'
+import { agentBoard, agentInfo, changeJobs, heroInfo, onTheWay, plural } from './night-format.js'
 
 const SVG = 'http://www.w3.org/2000/svg'
 export const SCENE = { width: 1500, height: 800 }
@@ -130,16 +130,17 @@ function loop(doc, active, joins) {
     s(doc, 'text', { class: 'arrowLabel', x: 620, y: 748, 'text-anchor': 'middle' }, 'The code has changed and your rules count from now on, so Scout looks again'))
 }
 
-// The stretch of the journey the job is on right now, or null. It is read from the stops the job really made.
-export function activeRoute(crew) {
-  if (crew.route !== undefined) return crew.route
-  const trail = crew.current?.trail ?? []
-  if (crew.ended || !trail.length) return null
-  if (['commit', 'metrics'].includes(crew.current.step)) return ['reviewer', 'branch']
+// The stretch of the journey a package is on right now, or null. It is read from the stops the package really made.
+export function activeRoute({ step, waiting, trail = [] }) {
+  if (waiting || !trail.length) return null
+  if (['commit', 'metrics'].includes(step)) return ['reviewer', 'branch']
   const [before, here] = trail.slice(-2).map(stop => stop.agent)
   if (!here || before === here || !Object.hasOwn(PLACES, before) || !Object.hasOwn(PLACES, here)) return null
   return before === 'scout' && here === 'keeper' ? ['fixer', 'keeper'] : [before, here]
 }
+
+// Every stretch that is in use. The replay page names its own.
+export const activeRoutes = crew => crew.routes ?? onTheWay(crew).map(activeRoute).filter(Boolean)
 
 function entity(doc, id, x, y, size = 5.8) {
   const layer = (cls, dx, dy) => {
@@ -165,6 +166,11 @@ function plaque(doc, [x, y], name, detail) {
     s(doc, 'text', { class: 'plaqueDetail', x, y: top + 31, 'text-anchor': 'middle' }, detail))
 }
 
+// Packages that wait in line for this agent stand in front of its tile.
+function lineOf(doc, [x, y], waiting) {
+  return Array.from({ length: Math.min(waiting, 4) }, (_, i) => s(doc, 'g', { class: 'inLine' }, box(doc, [x - 66 - i * 22, y + 22 - i * 11], { w: 11, h: 5.5, depth: 10 }, 'slab')))
+}
+
 // What it did tonight, in a few words. "No work yet" is different from "looked and found nothing".
 export function tileNote(agent) {
   const result = `${agent.big} ${agent.unit}`.trim()
@@ -186,7 +192,8 @@ function agentTile(doc, crew, agent, selected, index) {
     box(doc, at, TILE, 'slab'),
     s(doc, 'ellipse', { class: 'shadow', cx: at[0], cy: at[1] + 7, rx: 27, ry: 10 }),
     entity(doc, agent.id, at[0], at[1] + 8),
-    agent.working ? badge(doc, at) : null))
+    agent.working ? badge(doc, at) : null),
+  lineOf(doc, at, agent.queue ?? 0))
 }
 
 // Every accepted change adds one slab to the pile at the end of the road.
@@ -200,7 +207,7 @@ function branchTile(doc, changes) {
 export function rulesNote(crew) {
   const rules = crew.contracts ?? []
   const waiting = rules.filter(rule => rule.status === 'proposed').length
-  if (waiting) return `${plural(waiting, 'rule')} to approve`
+  if (waiting) return `${plural(waiting, 'rule')} to approve${crew.ended ? '' : ', work goes on'}`
   const active = rules.filter(rule => rule.status === 'approved').length
   return active ? `${plural(active, 'rule')} approved` : 'No rules yet'
 }
@@ -217,32 +224,32 @@ function youTile(doc, crew) {
 
 // Changes only when something visible changes, so a refresh in between can keep the running animation.
 export function stageKey(crew, selected) {
-  const board = agentBoard(crew).map(agent => [agent.id, agent.working, tileNote(agent)])
-  return JSON.stringify([crew.id, selected, board, activeRoute(crew), changeJobs(crew).length, rulesNote(crew)])
+  const board = agentBoard(crew).map(agent => [agent.id, agent.working, agent.queue, tileNote(agent)])
+  return JSON.stringify([crew.id, selected, board, activeRoutes(crew), changeJobs(crew).length, rulesNote(crew)])
 }
 
 export function renderStage(doc, { crew, selected = null }) {
   const board = agentBoard(crew)
-  const route = activeRoute(crew)
+  const routes = activeRoutes(crew)
   const changes = changeJobs(crew).length
   const tiles = [
     ...board.map((agent, index) => ({ id: agent.id, node: agentTile(doc, crew, agent, selected, index), top: agent.working })),
     { id: 'you', node: youTile(doc, crew), top: false }, { id: 'branch', node: branchTile(doc, changes), top: false }
   ].sort((a, b) => Number(a.top) - Number(b.top) || PLACES[a.id][1] - PLACES[b.id][1])
-  const path = route && route[0] !== 'you' ? journey(...route) : null
-  const lit = litArrows(route)
-  const resting = !route && !crew.current && !crew.ended && Boolean(crew.jobs?.length)
+  const roads = [...new Map(routes.filter(route => route[0] !== 'you').map(route => [route.join('-'), journey(...route)]))]
+  const lit = routes.flatMap(litArrows)
+  const resting = !routes.length && !onTheWay(crew).length && !crew.ended && Boolean(crew.jobs?.length)
   return s(doc, 'svg', { class: 'stageScene', viewBox: `0 0 ${SCENE.width} ${SCENE.height}`, role: 'group', 'aria-label': 'Work moves from Plan to Make to Check to Save. Real bugs go to Repair and become rules.', 'data-key': stageKey(crew, selected) },
     ISLANDS.map(item => island(doc, item)),
     loop(doc, resting || lit.includes('loop'), lit.includes('rules-join')),
     ARROWS.map(item => arrow(doc, item, lit.includes(item.id))),
-    path ? s(doc, 'path', { class: 'road is-active', d: path, 'data-route': route.join('-') }) : null,
+    roads.map(([id, path]) => s(doc, 'path', { class: 'road is-active', d: path, 'data-route': id })),
     tiles.map(tile => tile.node),
     s(doc, 'g', { class: 'plaques', 'aria-hidden': 'true' },
-      board.map(agent => plaque(doc, PLACES[agent.id], agent.name, tileNote(agent))),
+      board.map(agent => plaque(doc, PLACES[agent.id], agent.name, tileNote(agent) + (agent.queue ? `, ${agent.queue} in line` : ''))),
       plaque(doc, PLACES.you, 'You', rulesNote(crew)),
       plaque(doc, PLACES.branch, 'Night branch', plural(changes, 'saved change'))),
-    path ? s(doc, 'g', { class: 'parcel', style: `offset-path:path("${path}")`, 'aria-hidden': 'true' }, box(doc, [0, -12], { w: 13, h: 6.5, depth: 12 }, 'slab')) : null)
+    roads.map(([, path]) => s(doc, 'g', { class: 'parcel', style: `offset-path:path("${path}")`, 'aria-hidden': 'true' }, box(doc, [0, -12], { w: 13, h: 6.5, depth: 12 }, 'slab'))))
 }
 
 // A new zoom level and the scroll position that keeps the middle of the view where it is.
@@ -255,8 +262,9 @@ export function zoomTo(next, before, view) {
 
 // One sentence under the heading, for anyone who cannot or does not want to follow the animation.
 export function stageCaption(crew, now) {
-  const route = activeRoute(crew)
-  if (!route) return heroInfo(crew, now).sentence
+  const routes = activeRoutes(crew)
+  if (routes.length !== 1 || onTheWay(crew).length > 1) return heroInfo(crew, now).sentence
+  const [route] = routes
   const name = id => (id === 'branch' ? 'the night branch' : agentInfo(id).name)
-  return `${crew.current?.title ? crew.current.title + ': ' : ''}${name(route[0])} to ${name(route[1])}.`
+  return `${onTheWay(crew)[0]?.title ? onTheWay(crew)[0].title + ': ' : ''}${name(route[0])} to ${name(route[1])}.`
 }

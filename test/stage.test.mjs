@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { doc } from './fake-dom.mjs'
 import { T0, emptyCrew, finishedCrew, runningCrew } from './night-fixtures.mjs'
-import { PLACES, activeRoute, journey, litArrows, renderStage, rulesNote, stageCaption, stageKey, tileNote, zoomTo } from '../src/ui/stage.js'
+import { PLACES, activeRoute, activeRoutes, journey, litArrows, renderStage, rulesNote, stageCaption, stageKey, tileNote, zoomTo } from '../src/ui/stage.js'
 import { PURPOSE, drawerKey, renderDrawer } from '../src/ui/drawer.js'
 import { dropdown, nextIndex } from '../src/ui/dropdown.js'
 
@@ -41,16 +41,26 @@ test('a quiet or finished shift has no parcel on the road', () => {
 
 test('the parcel follows the stops that the job really made', () => {
   const crew = runningCrew()
-  const at = (agents, extra = {}) => activeRoute({ ...crew, current: { ...crew.current, trail: agents.map(agent => ({ agent })), ...extra } })
-  assert.deepEqual(activeRoute(crew), ['reviewer', 'fixer'])
+  const at = (agents, extra = {}) => activeRoute({ ...crew.active[0], trail: agents.map(agent => ({ agent })), ...extra })
+  assert.deepEqual(activeRoutes(crew), [['reviewer', 'fixer']])
   assert.deepEqual(at(['scout', 'builder']), ['scout', 'builder'])
   assert.deepEqual(at(['scout', 'keeper']), ['fixer', 'keeper'])
   assert.deepEqual(at(['builder', 'sentinel'], { step: 'commit' }), ['reviewer', 'branch'])
   for (const none of [['scout'], [], ['reviewer', 'reviewer'], ['scout', '__proto__']]) assert.equal(at(none), null)
-  assert.equal(activeRoute({ ...crew, ended: 1 }), null)
-  assert.equal(activeRoute({ ...crew, current: null }), null)
-  assert.deepEqual(activeRoute({ ...crew, route: ['keeper', 'you'] }), ['keeper', 'you'])
+  assert.deepEqual(activeRoutes({ ...crew, ended: 1 }), [])
+  assert.deepEqual(activeRoutes({ ...crew, active: [] }), [])
+  assert.deepEqual(activeRoutes({ ...crew, routes: [['keeper', 'you']] }), [['keeper', 'you']])
   assert.match(stageCaption(crew, NOW), /refunds\.mjs: Reviewer to Fixer\.$/)
+})
+
+test('several packages travel at once, and the ones in line stand in front of the agent', () => {
+  const crew = runningCrew()
+  const item = (trail, waiting = null) => ({ ...crew.active[0], waiting, trail: trail.map(agent => ({ agent })) })
+  const scene = renderStage(doc, { crew: { ...crew, active: [item(['scout', 'builder']), item(['sentinel', 'hunter']), item(['hunter', 'reviewer'], 'reviewer'), item(['mutation', 'sentinel'], 'reviewer')] } })
+  assert.equal(having(scene, 'parcel').length, 2)
+  assert.equal(having(scene, 'inLine').length, 2)
+  assert.match(scene.textContent, /2 in line/)
+  assert.deepEqual(having(scene, 'is-active').map(g => g.attributes['data-arrow']), ['plan-make', 'sentinel-hunter'])
 })
 
 test('every stretch of the journey lights its arrows and goes through the doors', () => {
@@ -68,7 +78,7 @@ test('every stretch of the journey lights its arrows and goes through the doors'
 
 test('the person on the map shows what is waiting', () => {
   const rule = status => ({ status })
-  assert.deepEqual([rulesNote({}), rulesNote({ contracts: [rule('approved'), rule('approved')] }), rulesNote({ contracts: [rule('approved'), rule('proposed')] })], ['No rules yet', '2 rules approved', '1 rule to approve'])
+  assert.deepEqual([rulesNote({}), rulesNote({ contracts: [rule('approved'), rule('approved')] }), rulesNote({ contracts: [rule('approved'), rule('proposed')] })], ['No rules yet', '2 rules approved', '1 rule to approve, work goes on'])
 })
 
 test('a tile tells no work yet from looked and found nothing', () => {

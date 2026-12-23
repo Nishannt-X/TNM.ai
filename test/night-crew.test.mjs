@@ -1,46 +1,19 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { affectedModules, hashesOf, parseArgs, runNight } from '../src/night-crew.mjs'
 import { decideContract } from '../src/contracts.mjs'
 import { inspectCrewLog } from '../src/evidence.mjs'
 import { activeAgent, agentRows, renderNightDigest, renderNightReport } from '../src/night-report.mjs'
+import { world } from './night-world.mjs'
 
-function world() {
-  const root = mkdtempSync(join(tmpdir(), 'tnm-night-'))
-  const dir = join(root, 'integration')
-  mkdirSync(join(dir, 'shop'), { recursive: true })
-  mkdirSync(join(dir, 'test'))
-  writeFileSync(join(dir, 'shop/tax.mjs'), 'export const tax = 1\n')
-  writeFileSync(join(dir, 'shop/errors.mjs'), '')
-  writeFileSync(join(dir, 'test/shop-tax.test.mjs'), "import { tax } from '../shop/tax.mjs'\n")
-  writeFileSync(join(dir, 'shop/backlog.json'), JSON.stringify([{ id: 'SHOP-1', title: 'Gift cards', module: 'shop/giftcards.mjs', criteria: ['works'] }]))
-  const git = { heads: ['a'.repeat(40)], messages: [], pushes: 0, resets: 0 }
-  const integration = {
-    dir, head: async () => git.heads.at(-1),
-    apply: async patch => { if (patch.startsWith('write ')) writeFileSync(join(dir, patch.slice(6)), 'export const x = ' + git.heads.length + '\n') },
-    commit: async text => { git.messages.push(text); git.heads.push(String(git.heads.length).repeat(40)); return git.heads.at(-1) },
-    find: async text => { const i = git.messages.findLastIndex(m => m.includes(text)); return i < 0 ? null : git.heads[i + 1] }, reset: async sha => { git.resets++; git.heads.push(sha) }, push: async () => { git.pushes++ }
-  }
-  const deps = {
-    repoDir: root, runsDir: join(root, 'runs'), signals: false, pollMs: 0, lastStartMs: 0, sleep: ms => new Promise(r => setTimeout(r, Math.min(ms, 40))),
-    openIntegration: async () => integration, mutationScore: async () => ({ killed: 9, total: 10, score: 0.9, survivors: [] }), coverageOf: async () => 90,
-    runShopSuite: async () => ({ ok: true, pass: 24 + git.messages.length, fail: 0, failures: [] }),
-    ciStatus: async () => 'passed', ensureDraft: async () => ({ number: 7, url: 'https://github.com/x/y/pull/7' }),
-    sonarStatus: async ({ sha }) => ({ fresh: true, revision: sha, gate: 'OK', failing: [], issues: [], total: 3 - git.messages.length, coverage: 90 }),
-    ask: async () => '', agent: async () => ({ text: '', result: { verdict: 'approve' } })
-  }
-  return { root, git, deps, dir, read: name => readFileSync(join(root, 'runs/n1', name), 'utf8'), clean: () => rmSync(root, { recursive: true, force: true }) }
-}
-
-const FLAGS = ['n1', '--hours', '0.0006', '--heartbeat-ms', '300']
+const FLAGS = ['n1', '--hours', '0.0006', '--heartbeat-ms', '300', '--lanes', '1']
 
 test('parseArgs validates flags', () => {
   const opts = parseArgs(['x', '--base', 'feat/shop', '--pace-ms', '5', '--no-push'])
   assert.deepEqual([opts.base, opts.paceMs, opts.push, opts.hours], ['feat/shop', 5, false, 6])
-  for (const bad of [[], ['../x'], ['x', '--wat'], ['x', '--hours', '0'], ['x', '--base', '--evil']]) assert.throws(() => parseArgs(bad))
+  for (const bad of [[], ['../x'], ['x', '--wat'], ['x', '--hours', '0'], ['x', '--base', '--evil'], ['x', '--lanes', '0'], ['x', '--lanes', '1.5']]) assert.throws(() => parseArgs(bad))
 })
 
 test('hashes and affected modules follow tests to the code they import', () => {
@@ -77,7 +50,7 @@ test('a night builds a feature, fixes the bug that turned up on the way, drafts 
   }
   try {
     const state = await runNight(FLAGS, { ...w.deps, runPackage })
-    assert.deepEqual(seen.slice(0, 3), ['feature', 'contract', 'bughunt'])
+    assert.deepEqual(seen.slice(0, 3), ['feature', 'contract', 'tests'])
     assert.deepEqual([state.bugs[0].status, state.bugs[0].jobId, state.bugs[1].status], ['fixed', 'J001', 'dismissed'])
     assert.equal(state.jobs[2].bugId, 'B2')
     assert.deepEqual([state.counts.commits, state.counts.reviews, state.counts.approvals, state.counts.tested], [1, 2, 1, 2])
@@ -125,10 +98,10 @@ test('Scout chooses among the jobs, and its reason is kept', async () => {
   const w = world()
   try {
     const state = await runNight([...FLAGS, '--no-push'], {
-      ...w.deps, ask: async prompt => prompt.includes('Hunt for bugs in tax.mjs') ? `RESULT: {"pick": ${/(\d+)\. \[hunter\]/.exec(prompt)[1]}, "why": "Tax touches money"}` : '',
+      ...w.deps, ask: async prompt => prompt.includes('Test tax.mjs against its spec') ? `RESULT: {"pick": ${/(\d+)\. \[mutation\]/.exec(prompt)[1]}, "why": "Tax touches money"}` : '',
       runPackage: async () => ({ status: 'clean', files: [], rounds: 1 })
     })
-    assert.deepEqual([state.jobs[0].kind, state.jobs[0].why], ['bughunt', 'Tax touches money'])
+    assert.deepEqual([state.jobs[0].kind, state.jobs[0].why], ['tests', 'Tax touches money'])
   } finally { w.clean() }
 })
 
@@ -144,13 +117,13 @@ test('an approved rule joins the suite, and saved code that breaks it goes to Fi
       const timer = setInterval(() => { if (!left--) clearInterval(timer); try { decideContract(join(w.root, 'runs/.contracts'), 'C1', 'approved'); clearInterval(timer) } catch { /* not proposed yet */ } }, 10)
       return { status: 'accepted', patch: 'c', files: [{ path: 'test/shop-contract-tax.test.mjs' }], proof: 'fails on the old code', summary: 's', rounds: 2, failures: ['too narrow'], draft: { title: 'Tax is rounded once', rule: 'Round once, at the end', why: 'One cent short' } }
     }
-    if (job.kind === 'bughunt' && rules.length > 1) return clean
+    if (job.kind === 'tests' && rules.length > 1) return clean
     return { status: 'accepted', patch: 'x', files: [{ path: 'shop/tax.mjs' }], proof: 'p', rounds: 1, summary: 's', bugs: [bug], unfixedDir: '/before' }
   }
   try {
     writeFileSync(join(w.dir, 'shop/backlog.json'), '[]')
-    const state = await runNight(['n1', '--hours', '0.0009', '--heartbeat-ms', '300'], { ...w.deps, runPackage })
-    assert.deepEqual(state.jobs.slice(0, 2).map(job => job.kind), ['bughunt', 'contract'])
+    const state = await runNight(['n1', '--hours', '0.0009', '--heartbeat-ms', '300', '--lanes', '1'], { ...w.deps, runPackage })
+    assert.deepEqual(state.jobs.slice(0, 2).map(job => job.kind), ['tests', 'contract'])
     assert.equal(readFileSync(join(w.dir, 'test/shop-contract-tax.test.mjs'), 'utf8'), 'guard')
     assert.ok(w.git.messages.some(text => /contract\(shop\): Tax is rounded once[\s\S]*Approved by a person/.test(text)))
     assert.equal(state.jobs.find(job => job.kind === 'contract').commit, null)
@@ -161,7 +134,7 @@ test('an approved rule joins the suite, and saved code that breaks it goes to Fi
     rmSync(join(w.dir, 'test/shop-contract-tax.test.mjs'))
     let suites = 0
     mkdirSync(join(w.root, 'runs/n2/jobs/J001/from'), { recursive: true })
-    await runNight(['n2', '--hours', '0.0003', '--heartbeat-ms', '300'], { ...w.deps, runPackage, runShopSuite: async () => ++suites === 2 ? { ok: false, output: 'tax', failures: [] } : { ok: true, pass: 1, failures: [] } })
+    await runNight(['n2', '--hours', '0.0003', '--heartbeat-ms', '300', '--lanes', '1'], { ...w.deps, runPackage, runShopSuite: async () => ++suites === 2 ? { ok: false, output: 'tax', failures: [] } : { ok: true, pass: 1, failures: [] } })
     assert.match(readFileSync(join(w.root, 'runs/n2/morning-report.md'), 'utf8'), /./)
     const second = JSON.parse(readFileSync(join(w.root, 'runs/n2/shift.json'), 'utf8'))
     assert.deepEqual([second.bugs[0].contractId, second.bugs[0].foundBy], ['C1', 'keeper'])
@@ -180,7 +153,7 @@ test('SonarQube findings are used while their file is unchanged since the scan, 
   let scanned = null
   const files = []
   try {
-    await runNight(['n1', '--hours', '0.0008', '--heartbeat-ms', '300'], {
+    await runNight(['n1', '--hours', '0.0008', '--heartbeat-ms', '300', '--lanes', '1'], {
       ...w.deps, mutationScore: async () => ({ killed: 1, total: 2, score: 0.5, survivors: [{ id: 'm1' }] }),
       sonarStatus: async ({ sha }) => { scanned ??= sha; return { fresh: sha === scanned, revision: scanned, gate: 'ERROR', failing: [], issues: [issue('a', 'shop/tax.mjs'), issue('b', 'shop/cart.mjs')], total: 2, coverage: 70 } },
       runPackage: async ({ job }) => {
@@ -231,7 +204,7 @@ test('quota waits do not use up a job, repeated errors do, and a restart resumes
     assert.equal(state.pr, null)
     const file = join(w.root, 'runs/n1/shift.json')
     const saved = JSON.parse(readFileSync(file, 'utf8'))
-    writeFileSync(file, JSON.stringify({ ...saved, ended: null, started: Date.now(), current: { job: { id: 'J099', kind: 'tests', agent: 'mutation', title: 't', data: {}, attempt: 1 }, startedAt: 1, step: 'work2' } }))
+    writeFileSync(file, JSON.stringify({ ...saved, ended: null, started: Date.now(), active: [{ job: { id: 'J099', kind: 'tests', agent: 'mutation', title: 't', data: {}, attempt: 1 }, startedAt: 1, step: 'make', trail: [] }] }))
     const again = []
     const resumed = await runNight([...FLAGS, '--no-push'], { ...w.deps, runPackage: async ({ job }) => { again.push(job.id); return { status: 'clean', files: [], rounds: 1 } } })
     assert.equal(again[0], 'J099')
@@ -242,13 +215,13 @@ test('quota waits do not use up a job, repeated errors do, and a restart resumes
 
 test('a crash right after the commit or right after the result is saved never repeats the work', async () => {
   const w = world()
-  const current = { job: { id: 'J001', key: 'SHOP-1', kind: 'feature', agent: 'builder', title: 'Gift cards', data: {}, attempt: 1 }, title: 'Gift cards', startedAt: 1, step: 'commit' }
+  const current = { job: { id: 'J001', key: 'SHOP-1', kind: 'feature', agent: 'builder', title: 'Gift cards', data: {}, attempt: 1 }, title: 'Gift cards', startedAt: 1, step: 'commit', trail: [] }
   const result = { status: 'accepted', patch: 'write shop/giftcards.mjs', files: [{ path: 'shop/giftcards.mjs' }], proof: 'p', summary: 's', rounds: 1 }
   const runPackage = async ({ job }) => job.id === 'J001' ? result : { status: 'clean', files: [], rounds: 1 }
   const file = join(w.root, 'runs/n1/shift.json')
   try {
     await runNight([...FLAGS, '--no-push'], { ...w.deps, runPackage })
-    const rewind = change => { const saved = JSON.parse(readFileSync(file, 'utf8')); writeFileSync(file, JSON.stringify({ ...saved, ended: null, started: Date.now(), current, ...change(saved) })) }
+    const rewind = change => { const saved = JSON.parse(readFileSync(file, 'utf8')); writeFileSync(file, JSON.stringify({ ...saved, ended: null, started: Date.now(), active: [current], ...change(saved) })) }
     rewind(() => ({ jobs: [] }))
     const first = await runNight([...FLAGS, '--no-push'], { ...w.deps, runPackage })
     assert.equal(first.jobs[0].commit, w.git.heads[1])
@@ -277,7 +250,7 @@ test('report helpers name the agent at work', () => {
   assert.equal(activeAgent({ agent: 'builder', step: 'plan', trail: [] }), 'builder')
   const state = {
     name: 'n', started: 0, ended: 3600000, branch: 'night/n', pr: null, localOnly: 'offline', before: null, now: { gate: 'ERROR', coverage: 81.25, mutationScore: 0.5 },
-    current: { agent: 'sonar', step: 'plan', title: 'T', trail: [] }, counts: { planned: 1, reviews: 2, approvals: 1, checks: 1, commits: 1, reverts: 0 },
+    active: [{ agent: 'sonar', step: 'plan', title: 'T', trail: [] }, { agent: 'builder', step: 'check', title: 'W', waiting: 'reviewer', trail: [] }], counts: { planned: 1, reviews: 2, approvals: 1, checks: 1, commits: 1, reverts: 0 },
     jobs: [{ agent: 'sonar', status: 'held', title: 'S', attempt: 1, reason: 'a\nb', findings: 2 }], bugs: [{ status: 'dismissed', module: 'shop/a.mjs', items: [{ title: 'x', expected: 1, actual: 2 }] }],
     stats: { restarts: 0, waits: 1, waitedMin: 4, tirionCalls: 3, costUsd: 0.5 }
   }
@@ -287,5 +260,6 @@ test('report helpers name the agent at work', () => {
   assert.match(text, /81.3%|81.2%/)
   assert.match(text, /not pushed: offline/)
   assert.equal(agentRows(state).find(row => row.id === 'sonar').status, 'working')
+  assert.equal(agentRows(state).find(row => row.id === 'reviewer').queue, 1)
   assert.match(renderNightDigest(state), /0 changes accepted, 1 held/)
 })

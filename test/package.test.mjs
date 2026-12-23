@@ -41,12 +41,8 @@ test('a failure returns to whoever changed the work last, until the tries are us
 test('each kind of work takes only the stops that are useful for it', () => {
   const job = kind => ({ ...feature, kind })
   assert.equal(next(job('contract'), at('check', { noticed: [bug] }), ok), 'judge')
-  assert.equal(next(job('tests'), at('check'), ok), 'judge')
-  assert.equal(next(job('tests'), at('check', { noticed: [bug] }), ok), 'hunt')
-  assert.deepEqual([startState(job('bughunt')).at, startState(job('bugfix')).at, startState(job('sonar')).at], ['hunt', 'fix', 'make'])
-  assert.equal(next(job('bughunt'), at('hunt'), { bugs: [] }), 'clean')
-  assert.equal(next(job('bughunt'), at('judge'), { real: [], verdict: 'request_changes' }), 'clean')
-  assert.equal(next(job('bughunt'), at('hunt'), { bugs: [], unread: true }), 'held')
+  assert.equal(next(job('tests'), at('check'), ok), 'hunt')
+  assert.deepEqual([startState(job('tests')).at, startState(job('bugfix')).at, startState(job('sonar')).at], ['make', 'fix', 'make'])
   // An unreadable review is asked for once more and does not count against the maker.
   const once = route(feature, at('judge'), { real: [], unread: true })
   assert.deepEqual([once.at, once.rejudged, once.failures.length], ['judge', true, 0])
@@ -143,8 +139,8 @@ test('weak tests go across the room to Mutation Hunter, whose shop edits never s
 test('a fix without a test that proves it goes back to Fixer, and is held in the end', async t => {
   const edit = cwd => { write(cwd, 'shop/wrap.mjs', FIXED); return { summary: 'Fixed it, trust me' } }
   const w = setup(t, {
-    job: { ...feature, kind: 'bughunt', agent: 'hunter' }, files: { 'shop/wrap.mjs': WRAP, 'test/shop-wrap.test.mjs': testOf('two', 2, 3) },
-    probe: [{ tried: 'one', bugs: [bug] }, { verdict: 'approve', real: [1] }], work: [edit, edit, edit]
+    job: { ...feature, kind: 'tests', agent: 'mutation', data: { inspect: true } }, files: { 'shop/wrap.mjs': WRAP, 'test/shop-wrap.test.mjs': testOf('two', 2, 3) },
+    probe: [{ tried: 'one', bugs: [bug] }, { verdict: 'approve', real: [1] }], work: [{ summary: 'All covered' }, edit, edit, edit]
   })
   const done = await w.run()
   assert.equal(done.status, 'held')
@@ -154,13 +150,22 @@ test('a fix without a test that proves it goes back to Fixer, and is held in the
   assert.deepEqual([done.patch, done.bugs.length], ['', 1])
 })
 
-test('a quiet inspection is clean, and the probe copy never touches the work', async t => {
-  const w = setup(t, { job: { ...feature, kind: 'bughunt', agent: 'hunter', module: 'shop/base.mjs' }, probe: [cwd => { write(cwd, 'shop/base.mjs', 'hacked'); return { tried: 'everything', bugs: [] } }] })
+test('a covered module that nobody can break is clean, and the probe copy never touches the work', async t => {
+  const w = setup(t, { job: { ...feature, kind: 'tests', agent: 'mutation', module: 'shop/base.mjs', data: { inspect: true } }, work: [{}], probe: [cwd => { write(cwd, 'shop/base.mjs', 'hacked'); return { tried: 'everything', bugs: [] } }, good] })
   const done = await w.run()
   assert.deepEqual([done.status, done.patch, done.summary, done.checked], ['clean', '', 'everything', ['shop/base.mjs']])
   assert.match(readFileSync(join(w.dir, 'ws/shop/base.mjs'), 'utf8'), /base = 1/)
   assert.equal(existsSync(join(w.dir, 'probe')), false)
-  assert.ok(w.events.filter(([role, event]) => role === 'omega' && event === 'after_superstep').length <= 3)
+  assert.ok(w.events.filter(([role, event]) => role === 'omega' && event === 'after_superstep').length <= 6)
+})
+
+test('a package waits for its turn at every stop and always gives the place back', async t => {
+  const places = []
+  const w = setup(t, { verify: async () => ({ ok: true, proof: 'p' }), work: [build(FIXED, testOf('one', 1, 3))], probe: [() => { throw Object.assign(new Error('out'), { kind: 'quota' }) }, { tried: 't', bugs: [] }, good] })
+  w.workers.enter = async agent => { places.push('+' + agent); return () => places.push('-' + agent) }
+  await assert.rejects(w.run(), error => error.kind === 'quota')
+  assert.equal((await w.run()).status, 'accepted')
+  assert.deepEqual(places, ['builder', 'sentinel', 'hunter', 'hunter', 'reviewer'].flatMap(agent => ['+' + agent, '-' + agent]))
 })
 
 test('a quota stop resumes at the same stop, and other crashes become a readable failure', async t => {
