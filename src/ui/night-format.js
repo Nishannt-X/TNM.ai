@@ -605,7 +605,7 @@ function endOf(job) {
   return { text: 'Saved', tone: 'green', saved: true }
 }
 
-// The newest jobs, the running one first. Each step is an agent id with a state: done, now or next.
+// The newest jobs, the running one first. Each step is an agent id with a state: done or now.
 export function trails(crew, limit = TRAIL_LIMIT) {
   const rows = newestFirst(crew.jobs ?? []).filter(job => byId[job.agent] && STATUS_TEXT[job.status]).slice(0, limit).map(job => {
     const end = endOf(job)
@@ -615,10 +615,11 @@ export function trails(crew, limit = TRAIL_LIMIT) {
   const planned = (crew.timeline ?? []).findLast(event => event.role === 'scout' && event.event === 'planned')?.data
   if (!crew.current || crew.ended || !byId[planned?.agent]) return rows
   const step = stepOf(crew.current.step)
-  const order = ['scout', planned.agent, 'sentinel', 'reviewer', 'branch']
+  // Only the stops it has reached: whether it goes further depends on the checks and the Reviewer.
+  const order = ['scout', planned.agent, 'sentinel', 'reviewer']
   const at = { work: 1, check: 2, review: 3 }[step?.phase] ?? 1
   return [{
     id: crew.current.jobId, title: words(crew.current.title), why: WHY[planned.kind] ?? '', rounds: step?.round ?? 1, current: true, end: 'In progress', tone: 'amber',
-    steps: order.map((id, i) => ({ id, state: i < at ? 'done' : i === at ? 'now' : 'next' }))
+    steps: order.slice(0, at + 1).map((id, i) => ({ id, state: i < at ? 'done' : 'now' }))
   }, ...rows].slice(0, limit)
 }

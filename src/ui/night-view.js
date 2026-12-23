@@ -113,7 +113,7 @@ function workflowPanel(doc, crew, now, selected) {
 }
 
 const STEP_NAME = { branch: 'Night branch' }
-const STEP_STATE = { done: 'done', now: 'working now', next: 'still to come' }
+const STEP_STATE = { done: 'done', now: 'working now' }
 
 // Which robots handled each job, in order, and how it ended.
 function trailList(doc, crew) {
