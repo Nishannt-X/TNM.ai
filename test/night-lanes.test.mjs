@@ -26,7 +26,7 @@ test('makers work side by side, an agent takes one package at a time, and a wait
       inside[agent] = (inside[agent] ?? 0) + 1
       assert.equal(inside[agent], 1, agent + ' has two packages')
       log(agent, at, {})
-      await pause(at === 'judge' ? 120 : 30)
+      await pause(at === 'judge' ? 500 : 30)
       log(agent, at + '_done', { outcome: at === 'judge' ? 'approved' : 'done' })
       inside[agent]--
       leave()
