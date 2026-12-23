@@ -2,19 +2,20 @@
 import { ago, compact, duration, isStopped, morningStatus, num, shiftClock, stamp, when } from './crew-format.js'
 
 export const DASH = '–'
-export const STEPS = 3
+// Runs of the first version worked in at most three numbered rounds.
+const ROUNDS = 3
 
 // The nine agents, in the order the work flows.
 export const NIGHT_AGENTS = [
   { id: 'scout', name: 'Scout', tone: 'violet', does: 'Finds the work and picks the next job' },
   { id: 'builder', name: 'Builder', tone: 'blue', does: 'Builds features from the backlog, with tests' },
-  { id: 'hunter', name: 'Bug Hunter', tone: 'rose', does: 'Compares code with the spec and proves bugs with failing tests' },
-  { id: 'fixer', name: 'Fixer', tone: 'gold', does: 'Makes the failing tests pass' },
+  { id: 'hunter', name: 'Bug Hunter', tone: 'rose', does: 'Tries to break every change, and the code around it' },
+  { id: 'fixer', name: 'Fixer', tone: 'gold', does: 'Repairs the bugs that the check room confirms' },
   { id: 'keeper', name: 'Contract Keeper', tone: 'orchid', does: 'Turns each fixed bug into a rule you approve once' },
   { id: 'sonar', name: 'Sonar Fixer', tone: 'peach', does: 'Clears real SonarQube findings' },
   { id: 'mutation', name: 'Mutation Hunter', tone: 'mint', does: 'Writes tests that catch planted bugs' },
-  { id: 'reviewer', name: 'Reviewer', tone: 'cyan', does: 'Challenges every change before it is accepted' },
-  { id: 'sentinel', name: 'Sentinel', tone: 'lime', does: 'Re-tests the night branch after every commit' }
+  { id: 'reviewer', name: 'Reviewer', tone: 'cyan', does: 'Decides which reported bugs are real and what is good enough' },
+  { id: 'sentinel', name: 'Sentinel', tone: 'lime', does: 'Runs every test, then saves accepted work' }
 ]
 // No prototype: an id such as "constructor" from a log line must not find an agent.
 const byId = Object.assign(Object.create(null), Object.fromEntries(NIGHT_AGENTS.map(agent => [agent.id, agent])))
@@ -85,7 +86,7 @@ export const heldJobs = crew => (crew.jobs ?? []).filter(job => job.status === '
 
 // A drafted rule or a proved bug is accepted work with no commit. It counts for its agent, never as an accepted change.
 const NO_COMMIT = { contract: 'Rule drafted', bughunt: 'Bug proved' }
-export const badgeOf = job => (Object.hasOwn(NO_COMMIT, job?.kind) ? NO_COMMIT[job.kind] : '')
+export const badgeOf = job => (Object.hasOwn(NO_COMMIT, job?.kind) && !(job.kind === 'bughunt' && job.commit) ? NO_COMMIT[job.kind] : '')
 export const changeJobs = crew => acceptedJobs(crew).filter(job => !badgeOf(job))
 const provedBugs = crew => (crew.bugs ?? []).filter(bug => bug.status === 'found' || bug.status === 'fixed')
 
@@ -104,14 +105,36 @@ export function counts(crew) {
 
 // ---------- Now sentence ----------
 
-// "work2" is the second round of work, "check1" the first round of checks, "review3" the third review.
-export function stepOf(step) {
-  const phase = ['work', 'check', 'review'].find(name => typeof step === 'string' && step.startsWith(name))
-  const round = phase ? Number(step.slice(phase.length)) : Number.NaN
-  return phase && Number.isInteger(round) && round >= 1 && round <= STEPS ? { phase, round } : null
+const DOING = { plan: 'is choosing', make: 'is working on', strengthen: 'is adding stronger tests to', check: 'is running every test on', hunt: 'is trying to break', judge: 'is judging', fix: 'is fixing a bug in' }
+
+// Everything that is on its way through the crew right now.
+export const onTheWay = crew => (crew.ended ? [] : crew.active ?? [])
+
+// The stop this package is at right now, or null while it waits in line. Between two stops, Sentinel is saving the work.
+export function hereNow(current) {
+  if (!current || current.waiting) return null
+  const last = (current.trail ?? []).at(-1)
+  if (['commit', 'metrics'].includes(current.step)) return { agent: 'sentinel', at: 'save' }
+  return last && byId[last.agent] && last.at !== 'plan' ? last : { agent: byId[current.agent] ? current.agent : null, at: 'make' }
 }
 
-const PHASE_VERB = { work: 'is working on', check: 'is checking', review: 'is reviewing' }
+const STOP_TEXT = {
+  strengthen: { done: ['Mutation Hunter made the tests stronger', ''] },
+  check: { passed: ['Sentinel ran every test and they pass', 'green'], failed: ['Sentinel found a failure and sent the work back', 'red'] },
+  hunt: { found: ['Bug Hunter reports a possible bug', 'amber'], nothing: ['Bug Hunter tried to break it and could not', 'green'], unread: ['Bug Hunter gave no clear answer', 'amber'] },
+  judge: { confirmed: ['Reviewer confirms that the bug is real', 'red'], approved: ['Reviewer approves', 'green'], sent_back: ['Reviewer is not satisfied and sends it back', 'red'], unread: ['Reviewer gave no clear answer and is asked again', 'amber'] },
+  fix: { done: ['Fixer repaired the bug and added a test for it', ''] }
+}
+const PLANNED = { scout: 'Scout chose the next job', fixer: 'The fixed bug goes to Contract Keeper', reviewer: 'The confirmed bug goes to Fixer', keeper: 'A broken rule goes to Fixer' }
+const MADE = { builder: 'Builder built it and wrote tests', sonar: 'Sonar Fixer cleaned up the code', mutation: 'Mutation Hunter wrote stronger tests', keeper: 'Contract Keeper wrote a rule', hunter: 'Bug Hunter inspected the code', fixer: 'Fixer repaired the bug' }
+
+// One finished stop in plain words. The live page and the replay use the same sentences.
+export function sayStop({ agent, at, outcome }) {
+  if (at === 'plan') return { text: PLANNED[agent] ?? PLANNED.scout, tone: '' }
+  const known = Object.hasOwn(STOP_TEXT, at) && Object.hasOwn(STOP_TEXT[at], outcome) ? STOP_TEXT[at][outcome] : null
+  const [text, tone] = known ?? [Object.hasOwn(MADE, agent) ? MADE[agent] : agentInfo(agent).name + ' did its part', '']
+  return { text, tone }
+}
 
 export function nowSentence(crew, now) {
   const c = counts(crew)
@@ -122,13 +145,17 @@ export function nowSentence(crew, now) {
     const until = Date.parse(last.data?.until ?? last.data?.parkedUntil ?? last.data?.retryAfter ?? '')
     return 'Waiting for Tirion to come back' + (Number.isFinite(until) ? ', next try at ' + stamp(new Date(until).toISOString()) : '') + '.'
   }
-  const current = crew.current
-  if (current) {
-    const step = stepOf(current.step)
-    const who = step?.phase === 'review' ? 'Reviewer' : step?.phase === 'check' ? 'Sentinel' : agentInfo(current.agent).name
-    const verb = PHASE_VERB[step?.phase ?? 'work']
-    const title = words(current.title)
-    return `${who} ${verb} ${title ? '"' + title + '"' : 'the next job'}${step ? `, step ${step.round} of ${STEPS}` : ''}.`
+  const packages = onTheWay(crew)
+  const atWork = packages.map(item => ({ here: hereNow(item), title: words(item.title) })).filter(item => item.here)
+  if (atWork.length > 1) {
+    const inLine = packages.length - atWork.length
+    const names = [...new Set(atWork.map(item => agentInfo(item.here.agent).name))]
+    const list = names.length > 1 ? names.slice(0, -1).join(', ') + ' and ' + names.at(-1) : names[0]
+    return `${list} ${names.length > 1 ? 'are' : 'is'} working on ${plural(atWork.length, 'job')} at the same time${inLine ? `, and ${inLine} more ${inLine === 1 ? 'waits' : 'wait'} in line` : ''}.`
+  }
+  if (atWork.length) {
+    const [{ here, title }] = atWork
+    return `${agentInfo(here.agent).name} ${here.at === 'save' ? 'is saving' : DOING[here.at] ?? DOING.make} ${title ? '"' + title + '"' : 'the next job'}.`
   }
   const busy = (crew.agents ?? []).find(agent => agent.status === 'working')
   if (busy) return `${agentInfo(busy.id).name} is working${words(busy.doing) ? ' on "' + words(busy.doing) + '"' : ''}.`
@@ -154,7 +181,7 @@ function fallbackMetric(id, crew) {
   return {
     scout: plural((crew.jobs ?? []).length, 'job') + ' planned',
     builder: plural(done.length, 'feature') + ' built',
-    hunter: plural(counts(crew).bugs, 'bug') + ' proved',
+    hunter: plural(counts(crew).bugs, 'bug') + ' confirmed',
     fixer: plural(done.length, 'fix', 'fixes') + ' accepted',
     keeper: plural(done.filter(job => job.kind === 'contract').length, 'rule') + ' drafted',
     sonar: plural(sum(done, 'findings'), 'finding') + ' fixed',
@@ -164,13 +191,7 @@ function fallbackMetric(id, crew) {
   }[id]
 }
 
-// Who is busy when the supervisor did not say: the maker in a work step, the Reviewer in a review step, Sentinel in a check step.
-function busyNow(crew, id) {
-  const step = stepOf(crew.current?.step)
-  if (step?.phase === 'review') return id === 'reviewer'
-  if (step?.phase === 'check') return id === 'sentinel'
-  return crew.current?.agent === id
-}
+const jobAt = (crew, id) => onTheWay(crew).find(item => hereNow(item)?.agent === id)
 
 export function agentBoard(crew) {
   const supplied = new Map((crew.agents ?? []).map(agent => [agent.id, agent]))
@@ -179,14 +200,15 @@ export function agentBoard(crew) {
     const given = supplied.get(base.id)
     const mine = jobs.filter(job => job.agent === base.id)
     const done = mine.filter(job => DONE.includes(job.status)).length
-    const working = !crew.ended && (given ? given.status === 'working' : busyNow(crew, base.id))
+    const working = !crew.ended && (given ? given.status === 'working' : Boolean(jobAt(crew, base.id)))
     const waiting = !working && !crew.ended && given?.status === 'waiting'
     const accepted = given ? n0(given.accepted) : done
-    const held = given ? n0(given.held) : mine.length - done
+    const held = given ? n0(given.held) : mine.filter(job => job.status === 'held').length
     return {
       id: base.id, name: base.name, tone: base.tone, does: words(given?.does) || base.does,
       working, statusLabel: working ? 'Working now' : waiting ? 'Waiting' : 'Idle',
-      doing: working ? words(given?.doing) || words(crew.current?.title) : '',
+      doing: working ? words(given?.doing) || words(jobAt(crew, base.id)?.title) : '',
+      queue: onTheWay(crew).filter(item => item.waiting === base.id).length,
       ...splitMetric(words(given?.metric) || fallbackMetric(base.id, crew)),
       accepted, held, tally: `accepted ${accepted}, sent back ${held}`
     }
@@ -281,7 +303,7 @@ export function sentBack(crew) {
 function phaseOf(event) {
   const phase = ['work', 'check', 'review'].find(name => event.startsWith(name))
   const round = phase ? Number(event.slice(phase.length)) : Number.NaN
-  return phase && event.length === phase.length + 1 && round >= 1 && round <= STEPS ? { phase, round } : null
+  return phase && event.length === phase.length + 1 && round >= 1 && round <= ROUNDS ? { phase, round } : null
 }
 
 const titleOf = d => words(d.title) || words(isObject(d.job) ? d.job.title : d.job) || words(d.jobId) || ''
@@ -296,6 +318,11 @@ function lineFor(e, d, jobs) {
   const { role, event } = e
   const phase = phaseOf(event)
   if (phase) return phaseLine(e, d, phase, jobs)
+  const at = event.endsWith('_done') ? event.slice(0, -5) : ''
+  if (byId[role] && Object.hasOwn(DOING, at)) {
+    const { text, tone } = sayStop({ agent: role, at, outcome: d.outcome })
+    return [tone, text, join([titleOf(d), words(d.notes)])]
+  }
   if (role === 'shift') {
     return {
       start: ['green', 'The night shift started', known(d.hours) ? `Planned for ${plural(d.hours, 'hour')}` : ''],
@@ -306,7 +333,7 @@ function lineFor(e, d, jobs) {
   }
   if (role === 'scout') {
     return {
-      planned: ['', 'Scout planned: ' + (titleOf(d) || 'the next job'), byId[d.agent ?? d.job?.agent] ? 'For ' + agentInfo(d.agent ?? d.job.agent).name : words(d.kind)],
+      planned: ['', (d.chosen ? 'Scout chose: ' : 'Scout planned: ') + (titleOf(d) || 'the next job'), words(d.reason) || (byId[d.agent ?? d.job?.agent] ? 'For ' + agentInfo(d.agent ?? d.job.agent).name : words(d.kind))],
       sonar_scan: ['', 'Scout checked SonarQube' + (known(d.open ?? d.issues ?? d.findings) ? ': ' + plural(d.open ?? d.issues ?? d.findings, 'open finding') : ''), d.gate ? 'Gate: ' + gateName(d.gate) : ''],
       no_work: ['', 'Scout found no work that is due', said(d.reason)]
     }[event] ?? null
@@ -345,9 +372,11 @@ function busLine(d) {
   const bug = isObject(d.bug) ? d.bug : { title: d.bug ?? d.title, expected: d.expected, actual: d.actual, module: d.module }
   const name = words(bug.title) || 'a bug'
   if (d.type === 'contract.proposed') return ['amber', 'Rule proposed, waiting for you: ' + (words(d.title) || 'a new rule'), words(d.summary)]
-  if (d.type === 'bug.noticed') return ['amber', 'Bug noticed: ' + name, words(bug.module)]
+  const module = words(bug.module) ? ` (${words(bug.module)})` : ''
+  if (d.type === 'bug.noticed') return ['amber', 'Someone noticed a possible bug', name + module]
+  if (d.type === 'bug.fixed') return ['green', 'Bug found and fixed: ' + name, words(bug.module)]
   if (d.type === 'bug.proved') {
-    return ['red', 'Bug proved by a failing test: ' + name, words(bug.expected) || words(bug.actual) ? `Expected ${words(bug.expected) || 'something else'}, got ${words(bug.actual) || 'something else'}` : words(bug.module)]
+    return ['red', 'Bug confirmed in saved code: ' + name, words(bug.expected) || words(bug.actual) ? `Expected ${words(bug.expected) || 'something else'}, got ${words(bug.actual) || 'something else'}` : words(bug.module)]
   }
   return null
 }
@@ -488,28 +517,6 @@ export function proofFacts(crew, now) {
   ]
 }
 
-// ---------- Where the work is right now ----------
-
-// The path the work is on right now.
-export function activePath(crew, now) {
-  const none = { edges: [], agent: null }
-  if (crew.ended || isStopped(crew, now)) return none
-  const last = (crew.timeline ?? []).at(-1)
-  if (last?.role === 'shift' && last.event === 'waiting') return none
-  const current = crew.current
-  if (current) {
-    const step = stepOf(current.step)
-    if (step?.phase === 'review') return { edges: ['makers-reviewer'], agent: 'reviewer' }
-    if (step?.phase === 'check') return { edges: ['reviewer-sentinel'], agent: 'sentinel' }
-    const agent = byId[current.agent] ? current.agent : null
-    if (step && step.round > 1) return { edges: ['reviewer-makers'], agent }
-    return { edges: ['scout-makers', ...(agent === 'fixer' ? ['hunter-fixer'] : []), ...(agent === 'keeper' ? ['fixer-keeper'] : [])], agent }
-  }
-  if (last?.role === 'sentinel' && last.event === 'pushed') return { edges: ['sentinel-branch'], agent: 'sentinel' }
-  if (last?.role === 'scout' || (crew.agents ?? []).some(agent => agent.id === 'scout' && agent.status === 'working')) return { edges: ['sentinel-scout'], agent: 'scout' }
-  return none
-}
-
 // An agent id from a hash such as #crew/night2/fixer, or null.
 export const pickAgent = id => (typeof id === 'string' && byId[id] ? id : null)
 
@@ -595,31 +602,41 @@ export const CONTRACT_NOTE = 'Approve once, and every later change must pass its
 // ---------- Trails: which agents handled each job, and how it ended ----------
 
 const TRAIL_LIMIT = 8
-const WHY = { bugfix: 'Started by a bug that Bug Hunter proved', contract: 'Started by a bug that Fixer repaired' }
-
 function endOf(job) {
   if (job.status === 'held') return { text: 'Not accepted', tone: 'red', saved: false }
   if (job.status === 'clean') return { text: 'No bug found', tone: '', saved: false }
-  if (job.kind === 'bughunt') return { text: 'Bug proved, goes to Fixer', tone: 'amber', saved: false }
+  if (job.kind === 'bughunt' && !job.commit) return { text: 'Bug proved, goes to Fixer', tone: 'amber', saved: false }
   if (job.kind === 'contract') return { text: 'Rule waits for you', tone: 'amber', saved: false }
-  return { text: 'Saved', tone: 'green', saved: true }
+  return { text: n0(job.bugs) ? `Saved, ${plural(job.bugs, 'bug')} fixed` : 'Saved', tone: 'green', saved: true }
 }
 
-// The newest jobs, the running one first. Each step is an agent id with a state: done or now.
+const OUTCOME = { passed: 'tests pass', failed: 'tests fail', found: 'reports a bug', nothing: 'no bug', confirmed: 'bug is real', approved: 'approved', sent_back: 'sent back', unread: 'no answer' }
+const stepsOf = trail => trail.filter(stop => byId[stop.agent]).map(stop => ({
+  id: stop.agent, state: stop.outcome ? 'done' : 'now', note: OUTCOME[stop.outcome] ?? '', tone: sayStop(stop).tone, title: words(stop.note)
+}))
+
+// Jobs of the first version kept no list of stops, only who worked on them.
+const oldSteps = job => ['scout', job.agent, 'sentinel', ...(job.review ? ['reviewer'] : [])].map(id => ({ id, state: 'done', note: '', tone: '', title: '' }))
+
+// The newest jobs, the running one first, with every stop each of them really made.
 export function trails(crew, limit = TRAIL_LIMIT) {
   const rows = newestFirst(crew.jobs ?? []).filter(job => byId[job.agent] && STATUS_TEXT[job.status]).slice(0, limit).map(job => {
     const end = endOf(job)
-    const ids = ['scout', job.agent, 'sentinel', ...(job.review ? ['reviewer'] : []), ...(end.saved ? ['branch'] : [])]
-    return { id: job.id, title: words(job.title) || job.id, why: WHY[job.kind] ?? '', rounds: n0(job.rounds), current: false, end: end.text, tone: end.tone, steps: ids.map(id => ({ id, state: 'done' })) }
+    const steps = [...(job.trail?.length ? stepsOf(job.trail) : oldSteps(job)), ...(end.saved ? [{ id: 'branch', state: 'done', note: '', tone: '', title: '' }] : [])]
+    return { id: job.id, title: words(job.title) || job.id, why: words(job.why), current: false, end: end.text, tone: end.tone, steps }
   })
-  const planned = (crew.timeline ?? []).findLast(event => event.role === 'scout' && event.event === 'planned')?.data
-  if (!crew.current || crew.ended || !byId[planned?.agent]) return rows
-  const step = stepOf(crew.current.step)
-  // Only the stops it has reached: whether it goes further depends on the checks and the Reviewer.
-  const order = ['scout', planned.agent, 'sentinel', 'reviewer']
-  const at = { work: 1, check: 2, review: 3 }[step?.phase] ?? 1
-  return [{
-    id: crew.current.jobId, title: words(crew.current.title), why: WHY[planned.kind] ?? '', rounds: step?.round ?? 1, current: true, end: 'In progress', tone: 'amber',
-    steps: order.slice(0, at + 1).map((id, i) => ({ id, state: i < at ? 'done' : 'now' }))
-  }, ...rows].slice(0, limit)
+  const running = onTheWay(crew).filter(item => item.trail?.length).map(item => ({
+    id: item.jobId, title: words(item.title), why: words(item.trail[0].note), current: true, end: item.waiting ? 'Waits for ' + agentInfo(item.waiting).name : 'In progress', tone: 'amber', steps: stepsOf(item.trail)
+  }))
+  return [...running, ...rows].slice(0, limit)
+}
+
+// ---------- Is anything running? ----------
+
+// The one fact the top bar always shows: the run that is alive right now, or that nothing is.
+export function runningNow(crews, now) {
+  const live = (crews ?? []).filter(crew => !crew.ended && !isStopped(crew, now)).sort((a, b) => b.started - a.started)[0]
+  if (!live) return { live: false, label: 'Nothing is running', href: '#runs' }
+  const { left } = shiftClock(live, now)
+  return { live: true, label: `Running: ${live.name || live.id}`, left, href: '#crew/' + live.id }
 }

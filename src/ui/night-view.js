@@ -108,7 +108,7 @@ function workflowPanel(doc, crew, now, selected) {
         h(doc, 'button', { type: 'button', class: 'iconButton', 'data-do': 'zoomout', 'aria-label': 'Zoom out', text: '−' }),
         h(doc, 'button', { type: 'button', class: 'iconButton', 'data-do': 'zoomin', 'aria-label': 'Zoom in', text: '+' }),
         h(doc, 'button', { type: 'button', class: 'button', 'data-do': 'zoomfit', text: 'Fit' }))),
-    h(doc, 'div', { class: 'stage', id: 'stage', tabindex: '0', 'aria-label': 'Drag to look around. Select an agent for details.' }, renderStage(doc, { crew, now, selected })),
+    h(doc, 'div', { class: 'stage', id: 'stage', tabindex: '0', 'aria-label': 'Drag to look around. Select an agent for details.' }, renderStage(doc, { crew, selected })),
     trailList(doc, crew))
 }
 
@@ -118,16 +118,16 @@ const STEP_STATE = { done: 'done', now: 'working now' }
 // Which robots handled each job, in order, and how it ended.
 function trailList(doc, crew) {
   const rows = trails(crew)
-  const step = ({ id, state }) => {
+  const step = ({ id, state, note, tone, title }) => {
     const name = STEP_NAME[id] ?? agentInfo(id).name
-    return h(doc, 'li', { class: `trailStep is-${state}` },
+    return h(doc, 'li', { class: `trailStep is-${state}`, title: title || null },
       h(doc, 'span', { class: 'trailIcon ' + (id === 'branch' ? 'mint' : agentInfo(id).tone), 'aria-hidden': 'true' }, id === 'branch' ? branchIcon(doc) : robot(doc, id)),
-      h(doc, 'span', { class: 'trailName', text: name }), h(doc, 'span', { class: 'srOnly', text: ', ' + STEP_STATE[state] }))
+      h(doc, 'span', { class: 'trailName' }, name, note ? h(doc, 'small', { class: tone, text: note }) : null), h(doc, 'span', { class: 'srOnly', text: ', ' + STEP_STATE[state] }))
   }
   return h(doc, 'div', { class: 'trails' },
-    h(doc, 'h3', { text: 'Who handled each job' }),
+    h(doc, 'div', { class: 'trailsHead' }, h(doc, 'h3', { text: 'The way each job went' }), crew.jobs?.length || crew.active?.length ? h(doc, 'a', { class: 'button', href: '#replay/' + crew.id, text: 'Replay this run' }) : null),
     rows.length ? h(doc, 'ol', { class: 'trailRows' }, rows.map(row => h(doc, 'li', { class: 'trail' + (row.current ? ' is-current' : ''), 'data-job': row.id },
-      h(doc, 'div', { class: 'trailTitle' }, h(doc, 'strong', { text: row.title }), row.why || row.rounds > 1 ? h(doc, 'small', { text: [row.why, row.rounds > 1 ? (row.current ? 'Round ' + row.rounds : 'Took ' + row.rounds + ' rounds') : ''].filter(Boolean).join('. ') }) : null),
+      h(doc, 'div', { class: 'trailTitle' }, h(doc, 'strong', { text: row.title }), row.why ? h(doc, 'small', {}, h(doc, 'b', { text: 'Why now: ' }), row.why) : null),
       h(doc, 'ol', { class: 'trailSteps' }, row.steps.map(step)),
       h(doc, 'span', { class: 'status ' + row.tone, text: row.end }))))
       : h(doc, 'p', { text: 'The first job is about to start.' }))

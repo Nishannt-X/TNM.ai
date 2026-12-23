@@ -2,48 +2,54 @@
 const AGENTS = [
   { id: 'scout', name: 'Scout', does: 'Finds the work and picks the next job' },
   { id: 'builder', name: 'Builder', does: 'Builds features from the backlog, with tests' },
-  { id: 'hunter', name: 'Bug Hunter', does: 'Compares code with the spec and proves bugs with failing tests' },
-  { id: 'fixer', name: 'Fixer', does: 'Makes the Bug Hunter\'s failing tests pass' },
+  { id: 'hunter', name: 'Bug Hunter', does: 'Tries to break every change, and the code around it' },
+  { id: 'fixer', name: 'Fixer', does: 'Repairs the bugs that the check room confirms' },
   { id: 'keeper', name: 'Contract Keeper', does: 'Turns each fixed bug into a rule you approve once' },
   { id: 'sonar', name: 'Sonar Fixer', does: 'Clears real SonarQube findings' },
   { id: 'mutation', name: 'Mutation Hunter', does: 'Writes tests that catch planted bugs' },
-  { id: 'reviewer', name: 'Reviewer', does: 'Challenges every change before it is accepted' },
-  { id: 'sentinel', name: 'Sentinel', does: 'Re-tests the night branch after every commit' }
+  { id: 'reviewer', name: 'Reviewer', does: 'Decides which reported bugs are real and what is good enough' },
+  { id: 'sentinel', name: 'Sentinel', does: 'Runs every test, then saves accepted work' }
 ]
 const DONE = ['accepted', 'clean']
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`
 
 export function agentRows(state) {
-  const { jobs, current, counts, bugs } = state
+  const { jobs, active = [], counts, bugs } = state
   return AGENTS.map(agent => {
     const mine = jobs.filter(job => job.agent === agent.id)
+    const here = state.thinking && agent.id === 'scout' ? { title: 'the next job' } : active.find(item => activeAgent(item) === agent.id)
     const accepted = mine.filter(job => DONE.includes(job.status)).length
     const row = {
-      ...agent, tried: mine.length, accepted, held: mine.length - accepted,
-      status: activeAgent(current) === agent.id ? 'working' : 'idle', doing: activeAgent(current) === agent.id ? current.title : null
+      ...agent, tried: mine.length, accepted, held: mine.filter(job => job.status === 'held').length,
+      status: here ? 'working' : 'idle', doing: here?.title ?? null, queue: active.filter(item => item.waiting === agent.id).length
     }
-    return { ...row, ...metricFor(agent.id, { mine, accepted, counts, bugs }) }
+    return { ...row, ...metricFor(agent.id, { mine, accepted, counts, bugs, jobs }) }
   })
 }
 
-// While a job is under review or being checked, that agent is the one at work.
+// A job moves from agent to agent, so the one at work is whoever has it now. While it waits in line, nobody has it.
 export function activeAgent(current) {
-  if (!current) return null
-  if (/review/.test(current.step ?? '')) return 'reviewer'
-  if (/check|commit|metrics/.test(current.step ?? '')) return 'sentinel'
+  if (!current || current.waiting) return null
+  if (/commit|metrics/.test(current.step ?? '')) return 'sentinel'
+  const here = current.trail?.at(-1)
+  if (here?.outcome === null) return here.agent
   return current.agent
 }
 
-function metricFor(id, { mine, accepted, counts, bugs }) {
+// Agents often help in someone else's job, so their stops count, not only the jobs that started with them.
+function metricFor(id, { mine, accepted, counts, bugs, jobs }) {
+  const visits = at => jobs.flatMap(job => job.trail ?? []).filter(stop => stop.at === at)
+  const helped = at => ({ tried: visits(at).length, accepted: visits(at).length, held: 0 })
+  const items = list => list.reduce((sum, bug) => sum + bug.items.length, 0)
   if (id === 'scout') return { tried: counts.planned, accepted: counts.planned, held: 0, metric: plural(counts.planned, 'job') + ' planned' }
   if (id === 'reviewer') return { tried: counts.reviews, accepted: counts.approvals, held: counts.reviews - counts.approvals, metric: `${counts.reviews - counts.approvals} of ${plural(counts.reviews, 'review')} sent back` }
   if (id === 'sentinel') return { tried: counts.checks, accepted: counts.commits, held: counts.reverts, metric: plural(counts.commits, 'commit') + ' verified' }
-  if (id === 'hunter') return { metric: plural(bugs.filter(bug => ['found', 'fixed'].includes(bug.status)).reduce((sum, bug) => sum + bug.items.length, 0), 'bug') + ' proved' }
-  if (id === 'mutation') return { metric: plural(mine.reduce((sum, job) => sum + (job.killed ?? 0), 0), 'planted bug') + ' caught' }
+  if (id === 'hunter') return { ...helped('hunt'), metric: plural(items(bugs.filter(bug => ['found', 'fixed'].includes(bug.status) && bug.foundBy === 'hunter')), 'bug') + ' confirmed' }
+  if (id === 'fixer') return { ...helped('fix'), metric: plural(items(bugs.filter(bug => bug.status === 'fixed')), 'bug') + ' fixed' }
+  if (id === 'mutation') return { tried: mine.length + visits('strengthen').length, accepted: accepted + visits('strengthen').length, metric: plural(jobs.reduce((sum, job) => sum + (job.killed ?? 0), 0), 'planted bug') + ' caught' }
   if (id === 'sonar') return { metric: plural(mine.filter(job => job.status === 'accepted').reduce((sum, job) => sum + (job.findings ?? 0), 0), 'finding') + ' fixed' }
   if (id === 'keeper') return { metric: plural(accepted, 'rule') + ' drafted' }
-  if (id === 'builder') return { metric: plural(accepted, 'feature') + ' built' }
-  return { metric: plural(accepted, 'fix').replace('fixs', 'fixes') + ' accepted' }
+  return { metric: plural(accepted, 'feature') + ' built' }
 }
 
 /** @type {Array<[string, string, (value: any) => string]>} */

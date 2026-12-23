@@ -11,7 +11,7 @@ const zero = { tirionCalls: 0, inputTokens: 0, outputTokens: 0, costUsd: 0, wait
 export function emptyCrew(extra = {}) {
   return {
     version: 2, id: 'fresh', name: 'fresh', target: null, started: T0, deadline: T0 + 6 * HOUR, ended: null, updated: T0, cycle: 0, branch: null, pr: null,
-    headSha: null, current: null, agents: [], before: metrics(), now: metrics(), jobs: [], bugs: [], stats: { ...zero }, timeline: [], lastHeartbeat: null,
+    headSha: null, active: [], agents: [], before: metrics(), now: metrics(), jobs: [], bugs: [], stats: { ...zero }, timeline: [], lastHeartbeat: null,
     silenceMs: null, report: null, digest: null, contracts: [], ...extra
   }
 }
@@ -32,7 +32,11 @@ export function runningCrew(extra = {}) {
     ...emptyCrew(),
     id: 'night2', name: 'Corner Shop night', target: 'Corner Shop', updated: T0 + 251 * 60000, cycle: 3, branch: 'night/corner-shop',
     pr: { number: 7, url: PR }, headSha: sha('f'),
-    current: { jobId: 'J009', agent: 'fixer', title: 'Make 3 failing tests pass in refunds.mjs', step: 'work2', since: T0 + 240 * 60000 },
+    active: [{ jobId: 'J009', agent: 'fixer', title: 'Make 3 failing tests pass in refunds.mjs', step: 'fix', since: T0 + 240 * 60000,
+      trail: [
+        { agent: 'scout', at: 'plan', outcome: 'done', note: 'Refunds handle money' }, { agent: 'hunter', at: 'hunt', outcome: 'found', note: 'Half cent is lost' },
+        { agent: 'reviewer', at: 'judge', outcome: 'confirmed', note: 'Seen on 1.005' }, { agent: 'fixer', at: 'fix', outcome: null, note: '' }
+      ] }],
     agents: [
       { id: 'scout', name: 'Scout', does: 'Finds the work and picks the next job', status: 'idle', doing: null, accepted: 9, held: 0, tried: 9, metric: '9 jobs planned' },
       { id: 'builder', name: 'Builder', does: 'Builds features', status: 'idle', doing: null, accepted: 2, held: 0, tried: 2, metric: '2 features built' },
@@ -106,7 +110,7 @@ export function runningCrew(extra = {}) {
 export function finishedCrew(extra = {}) {
   const base = runningCrew()
   return {
-    ...base, id: 'done2', name: 'Last night', ended: T0 + 6 * HOUR, updated: T0 + 6 * HOUR, current: null,
+    ...base, id: 'done2', name: 'Last night', ended: T0 + 6 * HOUR, updated: T0 + 6 * HOUR, active: [],
     jobs: base.jobs.filter(item => ['J001', 'J002', 'J007'].includes(item.id)),
     bugs: [base.bugs[0]],
     agents: base.agents.map(agent => ({ ...agent, status: 'idle' })),

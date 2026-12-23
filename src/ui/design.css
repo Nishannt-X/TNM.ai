@@ -13,7 +13,7 @@ header{position:sticky;top:0;z-index:20;background:var(--bg)}
 .brand{font-size:19px;letter-spacing:-.6px}
 .brand svg{width:23px;color:var(--accent)}
 nav{gap:4px}
-nav a{height:36px;padding:0 13px;border-radius:6px;color:var(--dim);font-size:14px;font-weight:500}
+nav a{white-space:nowrap;height:36px;padding:0 13px;border-radius:6px;color:var(--dim);font-size:14px;font-weight:500}
 nav a:hover{background:var(--hover)}
 nav a[aria-current]{background:var(--raised);box-shadow:inset 0 0 0 1px var(--line)}
 nav a[aria-current]:after{display:none}
@@ -126,12 +126,14 @@ a.commit:hover{color:var(--ink);text-decoration:underline}
 .stageScene{display:block;width:calc(100%*var(--zoom,1));min-width:920px;height:auto}
 .island .faceTop{fill:var(--floorTop);stroke:var(--gridLine);stroke-width:1.5}.island .faceLeft{fill:var(--floorLeft)}.island .faceRight{fill:var(--floorRight)}
 .islandLabel{fill:var(--ink);font-size:20px;font-weight:680;letter-spacing:-.2px;white-space:pre}
+.islandNote{fill:var(--dim);font-size:15px}
 .bridge{stroke:var(--floorTop);stroke-width:30;stroke-linecap:butt;fill:none}
 .chevron{fill:none;stroke:var(--muted);stroke-width:3;stroke-linecap:round;stroke-linejoin:round}
 .wide .chevron{stroke-width:3.6}
 .arrow.bug .chevron{stroke:var(--bad)}.arrow.back .chevron{stroke:var(--bad);stroke-width:2.4}
 .arrowLabel{fill:var(--dim);font-size:15px;font-weight:560;paint-order:stroke;stroke:var(--floorTop);stroke-width:4px}
 .arrow.back .arrowLabel{stroke:var(--bg);fill:var(--bad)}
+.arrow.loop .chevron{stroke:var(--muted);stroke-width:2.2;opacity:.75}.arrow.good .chevron{stroke:var(--good)}.arrow.rule .chevron{stroke:var(--accent)}.arrow.bug .arrowLabel{fill:var(--bad)}.arrow.good .arrowLabel{fill:var(--good)}.arrow.rule .arrowLabel{fill:var(--accent)}.arrow.bug .arrowLabel,.arrow.good .arrowLabel,.arrow.rule .arrowLabel{stroke:var(--bg)}.loopBack .arrowLabel{stroke:var(--bg)}
 .arrow.is-active .chevron{stroke:var(--accent);animation:chase 1.1s linear infinite;animation-delay:calc(var(--n)*.13s)}
 .road.is-active{fill:none;stroke:var(--accent);stroke-width:2.5;stroke-linejoin:round;stroke-dasharray:1 9;stroke-linecap:round;opacity:.4}
 .tile{cursor:pointer;outline:0}
@@ -158,10 +160,12 @@ a.commit:hover{color:var(--ink);text-decoration:underline}
 .bubble rect,.bubble polygon{fill:var(--accent)}
 .bubble text{fill:var(--onAccent);font-size:14px;font-weight:620}
 .branchTile{cursor:default;color:var(--good)}
+.youTile{color:var(--accent)}.person{fill:currentColor}.youTile.is-waiting .lift{animation:hop 1.4s ease-in-out infinite}
 .branchTile .change .faceTop{fill:color-mix(in srgb,var(--good) 78%,#fff)}
 .branchTile .change .faceLeft{fill:color-mix(in srgb,var(--good) 52%,#000)}
 .branchTile .change .faceRight{fill:color-mix(in srgb,var(--good) 72%,#000)}
 .parcel{offset-rotate:0deg;animation:travel 2.6s cubic-bezier(.45,.05,.4,1) infinite;pointer-events:none}
+.inLine .faceTop{fill:#ffe2ab}.inLine .faceLeft{fill:#b77a21}.inLine .faceRight{fill:#dd9d3c}
 .parcel .faceTop{fill:#ffe2ab}.parcel .faceLeft{fill:#b77a21}.parcel .faceRight{fill:#dd9d3c}
 @keyframes chase{0%,100%{opacity:.25}45%{opacity:1}}
 @keyframes breathe{50%{transform:translateY(-3px)}}
@@ -173,11 +177,14 @@ a.commit:hover{color:var(--ink);text-decoration:underline}
 .trails{border-top:1px solid var(--line);padding:16px 20px 8px}
 .trails h3{margin:0 0 6px}
 .trailRows,.trailSteps{list-style:none;margin:0;padding:0}
-.trail{display:grid;grid-template-columns:minmax(190px,1.1fr) minmax(0,2.6fr) minmax(120px,auto);gap:16px;align-items:center;padding:12px 0}
+.trail{display:grid;grid-template-columns:minmax(220px,1.5fr) minmax(0,2.3fr) minmax(110px,auto);gap:16px;align-items:center;padding:12px 0}
 .trail+.trail{border-top:1px solid var(--line)}
 .trail .status{text-align:right}
 .trailTitle strong{display:block;font-size:14px;line-height:1.4;font-weight:600}
 .trailTitle small{margin:2px 0 0}
+.trailsHead{display:flex;align-items:center;justify-content:space-between;gap:16px}
+.trailName small{display:block;font-size:12px;font-weight:400;color:var(--dim)}.trailName small.green{color:var(--good)}.trailName small.red{color:var(--bad)}.trailName small.amber{color:var(--accent)}
+.trailTitle small b{font-weight:600;color:var(--ink)}
 .trailSteps{display:flex;flex-wrap:wrap;gap:6px 0}
 .trailStep{display:flex;align-items:center;gap:7px;font-size:13px}
 .trailStep+.trailStep:before{content:"";width:7px;height:7px;margin:0 12px 0 9px;border:solid var(--muted);border-width:1.8px 1.8px 0 0;transform:rotate(45deg)}
@@ -185,6 +192,49 @@ a.commit:hover{color:var(--ink);text-decoration:underline}
 .trailStep.is-now .trailName{color:var(--accent);font-weight:640}
 .trailStep.is-now .trailIcon{animation:breathe 1s ease-in-out infinite}
 .srOnly{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+
+/* Is anything running? */
+.runningNow{display:flex;align-items:center;gap:8px;max-width:340px;padding:0 12px;height:36px;border-radius:6px;font-size:13px;color:var(--dim);text-decoration:none;white-space:nowrap}
+.runningNow span{overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+.runningNow:hover{background:var(--hover)}
+.runningNow i{flex:none;width:8px;height:8px;border-radius:50%;border:1.5px solid var(--muted)}
+.runningNow.is-live{color:var(--ink);background:var(--raised);box-shadow:inset 0 0 0 1px var(--line)}
+.runningNow.is-live i{border-color:var(--good);background:var(--good);animation:pulseDot 1.6s ease-in-out infinite}
+@keyframes pulseDot{50%{opacity:.35}}
+
+/* Replay */
+.historyItem{display:grid;grid-template-columns:minmax(0,1fr) 112px;align-items:center;gap:12px;padding-right:18px}
+.historyHead{padding-right:154px}.historyRows li+li{border-top:1px solid var(--line)}.historyRows li+li .historyRow{border-top:0}
+.hPlay{display:inline-flex;align-items:center;gap:9px}
+.playMark{width:0;height:0;border:solid transparent;border-width:5px 0 5px 8px;border-left-color:currentColor}
+.replayPanel{overflow:visible}
+.replayPick{display:flex;align-items:center;gap:10px;font-size:14px;color:var(--dim)}
+.replayPanel .stageScene{min-width:760px}
+.replayPanel .parcel{animation-duration:var(--beat);animation-iteration-count:1;animation-fill-mode:both}
+.replayPanel .tile,.replayPanel .youTile{cursor:default}
+.replayStory{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:28px;align-items:center;padding:20px;border-top:1px solid var(--line);min-height:148px;box-sizing:border-box}
+.replayWhat{display:flex;gap:18px;align-items:center}
+.replayFace{flex:none;display:grid;place-items:center;width:64px;height:64px;border-radius:8px;background:color-mix(in srgb,currentColor 13%,var(--bg))}
+.replayFace svg{width:36px;height:32px}
+.replayWhat h3{margin:2px 0;font-size:20px;letter-spacing:-.3px}
+.replayWhat.red h3{color:var(--bad)}.replayWhat.green h3{color:var(--good)}.replayWhat.amber h3{color:var(--accent)}
+.replayWhat p{margin:0}.replayMeta{font-size:13px;font-variant-numeric:tabular-nums}.replayJob{color:var(--ink)}
+.replayNote{font-size:14px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.replaySums{display:grid;grid-template-columns:repeat(4,auto);gap:22px}
+.replaySums strong{display:block;font-size:24px;font-weight:640;line-height:1.2;font-variant-numeric:tabular-nums}.replaySums span{font-size:13px;color:var(--dim)}
+.replayPath{padding:0 20px 16px;min-height:42px;box-sizing:border-box}
+.replayBar{position:sticky;bottom:0;display:flex;align-items:center;gap:12px;padding:14px 20px;border-top:1px solid var(--line);background:var(--panel);border-radius:0 0 10px 10px}
+.replayPlay{min-width:104px}
+.replayTrack{position:relative;flex:1;min-width:140px;padding-top:12px}
+.replayTrack input{display:block;width:100%;height:20px;margin:0;padding:0;border:0;background:none!important;accent-color:var(--accent)}
+.replayMarks{position:absolute;top:0;left:8px;right:8px;height:9px}
+.replayMarks i{position:absolute;left:var(--x);width:3px;height:9px;margin-left:-1px;border-radius:1px;background:var(--good);opacity:.55}.replayMarks i.red{background:var(--bad);opacity:1}.replayMarks i.amber{background:var(--accent);opacity:.8}
+.replayCount{min-width:74px;font-size:13px;color:var(--dim);font-variant-numeric:tabular-nums;text-align:right}
+.replaySpeed{display:flex;border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.replaySpeed button{height:36px;padding:0 12px;border:0;border-radius:0;background:none;color:var(--dim);font-size:14px}
+.replaySpeed button[aria-pressed=true]{background:var(--hover);color:var(--ink);font-weight:600}
+@media(max-width:1000px){.runningNow{max-width:170px;overflow:hidden;text-overflow:ellipsis}nav a{padding:0 9px}.replayStory{grid-template-columns:1fr;gap:16px}.replayBar{flex-wrap:wrap}.replayTrack{order:-1;flex-basis:100%}}
+@media(max-width:760px){.runningNow{max-width:150px}.replaySums{gap:14px}.historyItem{grid-template-columns:1fr;padding:0 0 12px}.hPlay{justify-self:start;margin-left:18px}}
 
 /* Results by agent */
 .nightResults{overflow:visible}
@@ -233,4 +283,4 @@ a.commit:hover{color:var(--ink);text-decoration:underline}
 .nightStrip,.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.bn+.bn,.kpi+.kpi{border-left:0}.bn:nth-child(even),.kpi:nth-child(even){border-left:1px solid var(--line)}.bn:nth-child(n+3),.kpi:nth-child(n+3){border-top:1px solid var(--line)}
 .nightResults .panelHead{flex-direction:column;align-items:stretch}.dropButton,.dropList{width:100%}
 }
-@media(prefers-reduced-motion:reduce){.entity,.drawerBot,.shadow,.drawerShadow,.arrow.is-active .chevron,#drawer,.is-working .entity,.is-working .drawerBot{animation:none!important}.parcel{animation:none;offset-distance:55%}.lift{transition:none}}
+@media(prefers-reduced-motion:reduce){.youTile.is-waiting .lift,.runningNow i,.entity,.drawerBot,.shadow,.drawerShadow,.arrow.is-active .chevron,#drawer,.is-working .entity,.is-working .drawerBot{animation:none!important}.parcel{animation:none;offset-distance:55%}.lift{transition:none}}

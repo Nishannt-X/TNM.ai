@@ -459,7 +459,7 @@ function nightFile(extra = {}) {
   return JSON.stringify({
     version: 2, name: 'Corner Shop night', target: 'Corner Shop', started: Date.parse(at(0)), deadline: Date.parse(at(360)), ended: null, updated: Date.parse(at(30)), cycle: 2,
     branch: 'night/corner-shop', pr: { number: 7, url: 'https://github.com/Nishannt-X/TNM.ai/pull/7', token: 'private' }, headSha: 'a'.repeat(40),
-    current: { jobId: 'J003', agent: 'fixer', title: 'Make 3 failing tests pass in refunds.mjs', step: 'work2', since: Date.parse(at(20)), token: 'private' },
+    active: [{ jobId: 'J003', agent: 'fixer', title: 'Make 3 failing tests pass in refunds.mjs', step: 'fix', since: Date.parse(at(20)), token: 'private', waiting: 'reviewer', trail: [{ agent: 'scout', at: 'plan', outcome: 'done', note: wild, start: 1, end: 2, token: 'private' }, { agent: 'intruder' }, 'bad'] }, 'bad'],
     agents: [{ id: 'scout', name: 'Scout', does: 'Finds the work', status: 'idle', doing: null, accepted: 4, held: 0, tried: 4, metric: '4 jobs planned', token: 'private' },
       { id: 'fixer', name: wild, does: wild, status: 'working', doing: 'refunds', accepted: 1, held: 1, tried: 2, metric: '1 fix accepted' },
       { id: 'fixer', name: 'duplicate' }, { id: 'intruder', name: 'x' }, 'bad'],
@@ -473,6 +473,20 @@ function nightFile(extra = {}) {
     router: { token: 'private' }, token: 'private', ...extra
   })
 }
+
+test('the story of a run is served from its own log, and only for runs that exist', async t => {
+  const { root, call } = await fixture(t)
+  const dir = join(root, 'night2')
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(join(dir, 'crew.json'), nightFile())
+  writeFileSync(join(dir, 'night-shift.jsonl'), row(0, 'shift', 'start', {}) + 'garbage\n' + row(1, 'scout', 'planned', { job: 'J001', title: 'Refunds', agent: 'builder', token: 'private' }) + row(2, 'builder', 'make', { job: 'J001' }) + row(3, 'builder', 'make_done', { job: 'J001', outcome: 'done', notes: 'n' }))
+  const response = await call('/api/story?run=night2')
+  const { text } = response
+  assert.equal(response.status, 200)
+  assert.doesNotMatch(text, /private/)
+  assert.deepEqual(JSON.parse(text).moments.map(moment => [moment.kind, moment.agent, moment.at]), [['shift', null, ''], ['stop', 'scout', 'plan'], ['stop', 'builder', 'make']])
+  for (const [query, status] of [['run=../x', 400], ['', 400], ['run=night2&run=b', 400], ['run=nothing', 404]]) assert.equal((await call('/api/story?' + query)).status, status)
+})
 
 test('state sanitizes night crews of version 2 through an allow-list', async t => {
   const { root, state } = await fixture(t)
@@ -496,7 +510,7 @@ test('state sanitizes night crews of version 2 through an allow-list', async t =
   assert.equal(crew.target, 'Corner Shop')
   assert.deepEqual(crew.pr, { number: 7, url: 'https://github.com/Nishannt-X/TNM.ai/pull/7' })
   assert.equal(crew.headSha, 'a'.repeat(40))
-  assert.deepEqual(crew.current, { jobId: 'J003', agent: 'fixer', title: 'Make 3 failing tests pass in refunds.mjs', step: 'work2', since: Date.parse(at(20)) })
+  assert.deepEqual(crew.active, [{ jobId: 'J003', agent: 'fixer', title: 'Make 3 failing tests pass in refunds.mjs', step: 'fix', since: Date.parse(at(20)), waiting: 'reviewer', trail: [{ agent: 'scout', at: 'plan', outcome: 'done', note: 'w'.repeat(239) + '…', start: 1, end: 2 }] }])
   assert.deepEqual(crew.agents.map(a => a.id), ['scout', 'fixer'])
   assert.equal(crew.agents[1].name.length, 40)
   assert.equal(crew.agents[1].does.length, 120)
@@ -538,7 +552,7 @@ test('night crew caps jobs and bugs, keeps the newest, filters links and stays c
   mkdirSync(dir, { recursive: true })
   const jobs = Array.from({ length: 200 }, (_, i) => ({ id: 'J' + i, agent: 'builder', status: 'accepted', title: 'job ' + i }))
   const bugs = Array.from({ length: 90 }, (_, i) => ({ id: 'B' + i, status: 'found', title: 'bug ' + i, items: Array.from({ length: 20 }, () => ({ title: 't' })) }))
-  writeFileSync(join(dir, 'crew.json'), nightFile({ jobs, bugs, agents: 'no', current: 'no', pr: { number: 1, url: 'https://evil.example/github.com/pull/1' }, name: '', stats: null }))
+  writeFileSync(join(dir, 'crew.json'), nightFile({ jobs, bugs, agents: 'no', active: 'no', pr: { number: 1, url: 'https://evil.example/github.com/pull/1' }, name: '', stats: null }))
   const [crew] = (await state()).crews
   assert.equal(crew.jobs.length, 120)
   assert.equal(crew.jobs[0].id, 'J80')
@@ -547,7 +561,7 @@ test('night crew caps jobs and bugs, keeps the newest, filters links and stays c
   assert.equal(crew.bugs[0].id, 'B30')
   assert.ok(crew.bugs.every(b => b.items.length === 6))
   assert.equal(crew.pr, null)
-  assert.equal(crew.current, null)
+  assert.deepEqual(crew.active, [])
   assert.deepEqual(crew.agents, [])
   assert.equal(crew.name, 'big')
   assert.equal(crew.stats.heartbeats, 0)

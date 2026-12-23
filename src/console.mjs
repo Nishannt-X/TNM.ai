@@ -10,6 +10,7 @@ import { getSource, inspectRepo, openDraft } from './github.mjs'
 import { connections, projectRepo } from './connections.mjs'
 import { analyze, propose } from './repository.mjs'
 import { decideContract, readContracts } from './contracts.mjs'
+import { buildStory } from './story.mjs'
 
 const project = resolve(import.meta.dirname, '..')
 const modes = ['demo', 'live', 'patrol']
@@ -32,7 +33,7 @@ const assets = new Map([
   ['/crew-format.js', ['crew-format.js', 'text/javascript']], ['/crew-view.js', ['crew-view.js', 'text/javascript']],
   ['/night-format.js', ['night-format.js', 'text/javascript']], ['/night-view.js', ['night-view.js', 'text/javascript']],
   ['/stage.js', ['stage.js', 'text/javascript']], ['/drawer.js', ['drawer.js', 'text/javascript']],
-  ['/dropdown.js', ['dropdown.js', 'text/javascript']], ['/design.css', ['design.css', 'text/css']],
+  ['/dropdown.js', ['dropdown.js', 'text/javascript']], ['/replay.js', ['replay.js', 'text/javascript']], ['/design.css', ['design.css', 'text/css']],
   ['/sky.js', ['sky.js', 'text/javascript']], ['/style.css', ['style.css', 'text/css']]
 ])
 const stat = path => lstatSync(path, { throwIfNoEntry: false })
@@ -143,7 +144,13 @@ function readSlice(path, limit, fromEnd = false) {
 }
 
 const object = value => !!value && typeof value === 'object' && !Array.isArray(value)
-const clip = (value, size) => typeof value === 'string' ? value.slice(0, size) : null
+// Sentences that are too long end at a whole word with an ellipsis; short fields are simply cut.
+function sentence(value, size) {
+  const cut = value.slice(0, size - 1)
+  const space = cut.lastIndexOf(' ')
+  return (space > 0 ? cut.slice(0, space) : cut).trimEnd() + '…'
+}
+const clip = (value, size) => typeof value !== 'string' ? null : size >= 100 && value.length > size ? sentence(value, size) : value.slice(0, size)
 const number = value => Number.isFinite(value) ? value : 0
 const whole = value => Number.isSafeInteger(value) ? value : null
 const instant = value => typeof value === 'string' && value.length <= 40 && Number.isFinite(Date.parse(value)) ? value : null
@@ -229,11 +236,11 @@ const nightMetricKeys = ['tests', 'coverage', 'mutationScore', 'sonarIssues', 'f
 const nightStatKeys = ['tirionCalls', 'inputTokens', 'outputTokens', 'costUsd', 'waits', 'waitedMin', 'restarts', 'omegaCheckpoints', 'omegaResumes', 'heartbeats', 'maxGapMs']
 const nightEventNumbers = ['index', 'step', 'round', 'attempt', 'pass', 'fail', 'tests', 'coverage', 'mutationScore', 'killed', 'total', 'score', 'ms',
   'inputTokens', 'outputTokens', 'costUsd', 'gapMs', 'boot', 'boots', 'cycle', 'cycles', 'hours', 'waitMs', 'waitMin', 'waitedMin', 'remainingMin',
-  'findings', 'issues', 'open', 'files', 'added', 'deleted', 'lines', 'count', 'planned', 'number', 'mutants', 'survivors', 'restarts', 'waits']
+  'findings', 'issues', 'open', 'files', 'added', 'deleted', 'lines', 'count', 'planned', 'number', 'mutants', 'survivors', 'restarts', 'waits', 'options']
 const nightEventText = { id: 40, jobId: 40, kind: 20, agent: 20, title: 120, module: 80, file: 160, reason: 240, message: 160, stage: 40, verdict: 40,
   risk: 20, notes: 240, proof: 160, summary: 240, commit: 40, sha: 40, status: 20, type: 40, gate: 20, conclusion: 20, role: 40, model: 80,
-  route: 80, expected: 160, actual: 160, name: 80, signal: 20, mode: 20, state: 20, branch: 80 }
-const nightEventFlags = ['ok', 'retry', 'clean', 'held', 'passed', 'accepted', 'fixed']
+  route: 80, expected: 160, actual: 160, name: 80, signal: 20, mode: 20, state: 20, branch: 80, outcome: 20, from: 20, to: 20 }
+const nightEventFlags = ['chosen', 'ok', 'retry', 'clean', 'held', 'passed', 'accepted', 'fixed']
 const nightEventTimes = ['until', 'parkedUntil', 'retryAfter', 'resumeAt']
 const githubUrl = value => typeof value === 'string' && value.length <= 200 && !value.includes('..') &&
   /^https:\/\/github\.com\/[\w./-]{1,160}$/.test(value) ? value : null
@@ -281,6 +288,20 @@ function nightTail(text) {
   return { timeline: timeline.slice(-60), lastHeartbeat, silenceMs }
 }
 
+// The stops a job made. An open stop has no outcome yet.
+function nightTrail(trail) {
+  return (Array.isArray(trail) ? trail : []).filter(stop => object(stop) && agentOf(stop.agent)).slice(-40)
+    .map(stop => ({ agent: stop.agent, at: clip(stop.at, 20), outcome: clip(stop.outcome, 20), note: clip(stop.note, 240), start: whole(stop.start), end: whole(stop.end) }))
+}
+
+// A package that is on its way right now. Runs from before the lanes had one at a time, called current.
+function nightActive(item) {
+  return {
+    jobId: clip(item.jobId, 80), agent: agentOf(item.agent), title: clip(item.title, 120), step: clip(item.step, 20), since: whole(item.since),
+    waiting: agentOf(item.waiting), trail: nightTrail(item.trail)
+  }
+}
+
 function nightJob(job) {
   if (!object(job) || !validId(job.id)) return null
   const review = object(job.review) && typeof job.review.verdict === 'string'
@@ -289,7 +310,7 @@ function nightJob(job) {
     id: job.id, kind: clip(job.kind, 20), agent: agentOf(job.agent), title: clip(job.title, 120), status: clip(job.status, 12),
     proof: clip(job.proof, 160), summary: clip(job.summary, 240), reason: clip(job.reason, 240), rounds: whole(job.rounds),
     attempt: whole(job.attempt), killed: measure(job.killed), findings: measure(job.findings), commit: commitOf(job.commit),
-    startedAt: whole(job.startedAt), endedAt: whole(job.endedAt), review
+    startedAt: whole(job.startedAt), endedAt: whole(job.endedAt), why: clip(job.why, 400), bugs: whole(job.bugs), trail: nightTrail(job.trail), review
   }
 }
 
@@ -352,7 +373,7 @@ function nightMetrics(value) {
 
 function nightSnapshot(crew, id, dir, registry) {
   const stats = object(crew.stats) ? crew.stats : {}
-  const current = object(crew.current) ? crew.current : null
+  const active = (Array.isArray(crew.active) ? crew.active : [crew.current]).filter(object).slice(0, 8).map(nightActive)
   const tail = nightTail(readSlice(join(dir, 'night-shift.jsonl'), 256 * 1024, true)?.text)
   const report = readSlice(join(dir, 'morning-report.md'), 32 * 1024)
   const digest = readSlice(join(dir, 'morning-digest.txt'), 4096)
@@ -375,7 +396,7 @@ function nightSnapshot(crew, id, dir, registry) {
     branch: clip(crew.branch, 80),
     pr: url ? { number: whole(crew.pr.number), url } : null,
     headSha: commitOf(crew.headSha),
-    current: current ? { jobId: clip(current.jobId, 80), agent: agentOf(current.agent), title: clip(current.title, 120), step: clip(current.step, 20), since: whole(current.since) } : null,
+    active,
     agents,
     before: nightMetrics(crew.before),
     now: nightMetrics(crew.now),
@@ -658,6 +679,19 @@ export function createConsole(cwd = project, start = launch, {
   }
 
   // One accepted patch per job. Every path part is a plain directory (no links) and the file is a bounded regular file.
+  // The recorded steps of a past run, for the replay page.
+  function storyFor(query) {
+    const runs = query.getAll('run')
+    requireThat(runs.length === 1 && validId(runs[0]), 400, 'Invalid run')
+    const dir = join(root, runs[0])
+    requireThat(directory(root) && directory(dir), 404, 'Not found')
+    const log = readSlice(join(dir, 'night-shift.jsonl'), 8 * 1024 * 1024)
+    requireThat(log, 404, 'Not found')
+    const crew = parse(read(join(dir, 'crew.json'))) ?? {}
+    const list = key => (Array.isArray(crew[key]) ? crew[key].filter(object) : [])
+    return buildStory(log.text.split('\n').map(line => parse(line)), { jobs: list('jobs'), bugs: list('bugs'), contracts: list('contracts') })
+  }
+
   function patchFor(query) {
     const runs = query.getAll('run')
     const jobs = query.getAll('job')
@@ -817,6 +851,7 @@ export function createConsole(cwd = project, start = launch, {
       if (req.method === 'GET') {
         if (path === '/api/tools') return res.end(JSON.stringify(await connections()))
         if (path === '/api/state') return res.end(JSON.stringify(state()))
+        if (path.startsWith('/api/story?')) return res.end(JSON.stringify(storyFor(new URLSearchParams(path.slice(11)))))
         if (path.startsWith('/api/patch?')) return res.end(JSON.stringify(patchFor(new URLSearchParams(path.slice(11)))))
         const asset = assets.get(path)
         requireThat(asset, 404, 'Not found')

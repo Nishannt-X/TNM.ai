@@ -433,7 +433,7 @@ export async function mutationScore({ dir, module, max = DEFAULT_MUTANTS, only, 
 
 function checkScope(job, files) {
   const kind = job.kind
-  if (!files.length) return { problems: kind === 'bughunt' ? [] : ['No files were changed'], removedTestLines: 0 }
+  if (!files.length) return { problems: kind === 'bughunt' || job.data?.inspect ? [] : ['No files were changed'], removedTestLines: 0 }
   const problems = []
   for (const file of files) {
     if (PROTECTED.has(file.path)) problems.push(`${file.path} is part of the contract and must not change`)
@@ -500,6 +500,7 @@ async function proveFeature(files, copy, options) {
 
 async function proveMutation(job, copy, options) {
   const ids = (job.data?.survivors ?? []).map(s => s?.id).filter(Boolean)
+  if (job.data?.inspect && !ids.length) return { ok: true, proof: 'New tests for its contract pass' }
   if (!job.module || ids.length === 0) return { ok: false, proof: '', output: 'The job lists no surviving mutants to kill' }
   const score = await mutationScore({ dir: copy, module: job.module, only: ids, baseline: false, ...options })
   const proof = `${score.killed} of ${ids.length} surviving mutants now caught`
@@ -564,7 +565,7 @@ export async function verifyJob({ job, from, patch, files, modulesDir, scratch, 
     const scope = checkScope(job, list)
     removedTestLines = scope.removedTestLines
     if (scope.problems.length) return done(false, scope.problems.join('\n'))
-    if (!list.length) return done(true, 'No changes', 'No bug found')
+    if (!list.length) return done(true, 'No changes', job.data?.inspect ? 'Its tests already cover the contract' : 'No bug found')
 
     stage = 'suppression'
     const suppressed = checkSuppressions(job, list, from, copy)
@@ -598,5 +599,37 @@ export async function verifyJob({ job, from, patch, files, modulesDir, scratch, 
     return done(false, String(error?.message ?? error))
   } finally {
     rmSync(work, { recursive: true, force: true })
+  }
+}
+
+/**
+ * The most weakly tested of `modules`, with the planted bugs that got away. With `ids`, only those bugs are tried again.
+ * @param {{ dir: string, modules: string[], ids?: string[] }} input
+ */
+export async function weakestModule({ dir, modules, ids }) {
+  const scores = []
+  for (const module of modules) {
+    const score = await mutationScore({ dir, module, baseline: false, ...(ids ? { only: ids } : {}) })
+    if (score.total) scores.push({ module, ...score })
+  }
+  return scores.sort((a, b) => a.score - b.score)[0] ?? null
+}
+
+/**
+ * A fix needs a test that would have caught the bug: one of `tests` must fail by assertion on the code from before it.
+ * @param {{ dir: string, before: string, tests: string[], timeoutMs?: number }} input
+ */
+export async function provesFix({ dir, before, tests, timeoutMs = 60000 }) {
+  const missing = { ok: false, proof: '', output: 'No new or changed test fails on the code from before the fix. Add one per bug, using the exact input from the report.' }
+  if (!tests.length) return missing
+  const old = mkdtempSync(join(tmpdir(), 'tnm-before-'))
+  try {
+    copyTree(dir, old)
+    cpSync(join(before, 'shop'), join(old, 'shop'), { recursive: true })
+    const run = await runNode(['--test', '--test-reporter=tap', ...tests], { cwd: old, timeoutMs })
+    const caught = parseTap(run.output).failures.filter(f => f.code === 'ERR_ASSERTION').length
+    return caught ? { ok: true, proof: `${caught} test${caught === 1 ? ' fails' : 's fail'} without the fix and pass${caught === 1 ? 'es' : ''} with it`, output: '' } : missing
+  } finally {
+    rmSync(old, { recursive: true, force: true })
   }
 }
